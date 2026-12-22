@@ -1,4 +1,4 @@
-<!-- source_hash: a25a290e4fb2 -->
+<!-- source_hash: 7c8213f6c5fc -->
 # krkrz — Kirikiri Z engine (multi-platform)
 
 [日本語](README.md) | English
@@ -11,7 +11,7 @@ runtime — extended from Windows-only to multiple platforms.
 - Rendering has an **OpenGL ES** based mechanism (Canvas / Texture / Shader / Offscreen); the
   native Windows build uses a **Direct3D 11** path by default (D3D9 has been removed)
 - External libraries are referenced as-is wherever possible, and dependencies are resolved with
-  **vcpkg** (SDL3 is fetched with `FetchContent` to track the latest version)
+  **vcpkg** (a pinned release of SDL3 is fetched with `FetchContent`)
 
 Usage, the class reference and guides are on the [documentation site](https://wamsoft.github.io/krkrz_dev/en/).
 
@@ -26,7 +26,8 @@ wrapper repositories that reference this repository as the engine source
 ([krkrz_web](https://github.com/wamsoft/krkrz_web) /
 [krkrz_android](https://github.com/wamsoft/krkrz_android) /
 [krkrz_ios](https://github.com/wamsoft/krkrz_ios) /
-[krkrz_linux](https://github.com/wamsoft/krkrz_linux)).
+[krkrz_linux](https://github.com/wamsoft/krkrz_linux) /
+[krkrz_windows](https://github.com/wamsoft/krkrz_windows)).
 
 ## Build variants
 
@@ -80,7 +81,8 @@ environment above.
 
 ### macOS
 
-Work in progress.
+Build with the `x64-osx` / `arm64-osx` presets. OpenGL ES is provided by ANGLE (vcpkg), bundled into the app.
+Packaging for distribution is a work in progress.
 
 ### vcpkg
 
@@ -122,7 +124,7 @@ Multi-Config.
 | `x64-windows` / `x86-windows` / `arm64-windows` | SDL | **SDL3 build** (the ones without `-win` in the name) |
 | `x64-windows-win` / `x86-windows-win` / `arm64-windows-win` | WIN | **Native Windows (WINVER)** |
 | `x64-linux` / `arm64-linux` | SDL | Linux |
-| `x64-osx` / `arm64-osx` | SDL | macOS |
+| `x64-osx` / `arm64-osx` | SDL | macOS (the preset sets the target architecture, so either can be built on an Intel or Apple Silicon Mac) |
 | `x64-android` / `arm64-android` | SDL | Android |
 
 > Beware of the confusing names: `x64-windows` is the **SDL build**; for WINVER use
@@ -167,16 +169,19 @@ Specify them with `-D<name>=<value>` or through `CMAKEOPT`. For all definitions,
 | `KRKRZ_USE_ELEMENTS` | ON | Elements dialog UI (SDL/WIN). OFF removes the `ElementsDialog` class entirely |
 | `KRKRZ_USE_GLYPHWARE` | ON | Unified font engine glyphware |
 | `KRKRZ_USE_MOVIE` | ON | Movie playback (external/movie-player) |
-| `KRKRZ_REPL` | ON on desktop | Interactive TJS REPL (`-repl` / `-replfile`) |
+| `KRKRZ_REPL` | ON on desktop | Interactive TJS REPL (`-repl`). `-replfile` is controlled by `KRKRZ_REPL_FILE` (default: same as `KRKRZ_REPL`) |
 | `KRKRZ_REPL_WEB` | Follows `KRKRZ_REPL` | Browser REPL / WebServer class (`-replweb`) |
-| `KRKRZ_USERCONF_WEB` | ON on desktop | Open the engine configuration screen (`-userconf`) in a browser (appserve. Included even with MASTER. [UserConfig.md](doc/UserConfig.md)) |
+| `KRKRZ_USERCONF` | ON on desktop | Show the engine configuration (`-userconf`) and version information (`-about`) screens in a window of the engine (PocketJS. Included even with MASTER. The PocketJS SDK is built when bun and cargo are available, otherwise a prebuilt one is downloaded). When OFF or without `external/kzpocket`, there is no `-userconf` and `-about` falls back to a simple form. [UserConfig.md](doc/UserConfig.md) |
 | `KRKRZ_ENABLE_DAP` | ON | VSCode debug adapter (DAP) server |
 | `KRKRZ_BUILD_TESTS` | ON | Build the parity tests (image / sound SIMD) |
 | `KRKRZ_DRAW_STATS` | OFF | Measure DrawThreadPool utilization ([DrawStats.md](doc/DrawStats.md)) |
 | `KRKRZ_RESOURCE_DIR` | `resource/` | Embedded resource folder (can be replaced per title) |
 | `KRKRZ_WIN_ICON` | The default Kirikiri icon | Windows (SDL version): icon embedded in the exe (absolute path to an `.ico`) |
 | `KRKRZ_VERSION_BUILD` | `0` | Fourth digit of the version ([Versioning.md](doc/Versioning.md)) |
-| `MASTER` | OFF | Fix the log level at WARNING (no INFO output) |
+| `MASTER` | OFF | Shipping build. Sets the log level to WARNING (no INFO output) and removes the whole REPL family and the statistics / measurement features |
+| `KRKRZ_ELEMENTS_THORVG` | OFF | Link ThorVG into Elements (fallback; [ElementsVectorRendering.md](doc/ElementsVectorRendering.md)) |
+| `KRKRZ_EMBED_BUNDLED_FONTS` | OFF | Also embed the Japanese and emoji fonts in the exe (about +6.5MB) |
+| `KRKRZ_USE_A11Y` | ON except web | Screen reader support |
 
 Without `MASTER`, the log level at startup is INFO for Release and DEBUG for Debug, and it can be
 changed with the command-line option `-loglevel=ERROR,WARNING,INFO,DEBUG,VERBOSE`. For details,
@@ -198,8 +203,13 @@ make run                 # start with data/ as the argument
 DATAPATH=path/to/game make run
 ```
 
+Built plugins are output to `plugin64/` next to the exe (Windows 64-bit; `plugin/` elsewhere), the
+same layout as an install, so the exe in the build tree loads them as is. The engine searches the
+data folder → the exe's folder → `plugin64/` in that order, so a DLL of the same name placed next to
+the exe is loaded first.
+
 `data/` contains the **core demos** for checking engine features. `data/gallery` is a gallery that
-switches between a menu and 21 demos in a single process; specifying `data/` itself starts a
+switches between a menu and 23 demos in a single process; specifying `data/` itself starts a
 launcher that also includes the cross-plugin demos.
 
 With `-demotest`, each demo runs headless for a few dozen frames, prints `@demotest:` lines and
@@ -411,9 +421,9 @@ For the criteria for bumping, how the product name is assembled and how to check
 ## Generated files
 
 Some files are committed but are **generated**. Do not edit them directly; edit the source and
-regenerate. Generation needs **python** and, in some cases, **perl**.
+regenerate. Generation needs **python** (standard library only); **perl is not needed**.
 
-### bison path (perl + bison)
+### bison path (python + bison)
 
 Generated by `common/tjs2/syntax/compile.bat`:
 
@@ -422,18 +432,21 @@ Generated by `common/tjs2/syntax/compile.bat`:
 | `tjs.tab.cpp` / `tjs.tab.hpp` | `tjs.y` |
 | `tjsdate.tab.cpp` / `tjsdate.tab.hpp` | `tjsdate.y` |
 | `tjspp.tab.cpp` / `tjspp.tab.hpp` | `tjspp.y` |
-| `tjsDateWordMap.cc` | `gen_wordtable.bat` |
+| `tjsDateWordMap.cc` | `dp_wordtable.txt` (`gen_wordtable.bat` = `python create_word_map.py`) |
 
-bison needs `libiconv2.dll` / `libintl3.dll` / `regex2.dll`.
+The post-processing of the bison output (`cr.py` / `postbison.py` / `wrap_tjs_ns.py`) is Python
+(byte-identical output to the old Perl version). bison needs `libiconv2.dll` / `libintl3.dll` / `regex2.dll`.
 
 - http://gnuwin32.sourceforge.net/packages/bison.htm
 - http://gnuwin32.sourceforge.net/packages/libintl.htm
 - http://gnuwin32.sourceforge.net/packages/libiconv.htm
 - http://gnuwin32.sourceforge.net/packages/regex.htm
 
-### tvpgl (perl)
+### tvpgl (not generated)
 
-`common/visual/glgen/gengl.bat` generates `tvpgl.c` / `tvpgl.h` from `maketab.c` / `tvpps.c`.
+`common/visual/tvpgl.c` / `tvpgl.h` used to be output by `glgen/gengl.pl` (Perl), but since the C
+implementations moved to `gl/blend_function.cpp` and others they have been maintained by hand. The
+generator was removed on 2026-10-27. Edit them directly.
 
 ### tp_stub (python only)
 
@@ -485,6 +498,7 @@ The documents under `doc/` are in Japanese.
 | [Viewport.md](doc/Viewport.md) | Controlling the displayed area of the game screen |
 | [DrawStats.md](doc/DrawStats.md) | Measuring DrawThreadPool utilization |
 | [OpaqueExcludeNotPropagating.md](doc/OpaqueExcludeNotPropagating.md) | The issue of opaque-region exclusion not propagating |
+| [RemoteDisplay.md](doc/RemoteDisplay.md) | Design notes for a browser display mode (sending the desktop build's screen, audio and input to a browser). Under consideration |
 
 ### UI / input
 

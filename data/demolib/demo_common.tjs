@@ -89,6 +89,17 @@ function tryPlugin(dll)
 // ElementsDialog (SDL3 ビルド + KRKRZ_USE_ELEMENTS=ON) が使えるか
 function hasElements() { return typeof global.ElementsDialog != "undefined"; }
 
+// パネルの配置をゲーム画面基準 ("base": "content") にする。既定はウィンドウ全面なので、
+// 縦横比が違う画面では、デモのパネルが黒帯にまたがって出てしまう。
+// 画面側が "base" を書いていればそちらを優先する。
+function withContentBase(json)
+{
+    if (json.indexOf("\"base\"") >= 0) return json;
+    var p = json.indexOf("{");
+    if (p < 0) return json;
+    return json.substring(0, p + 1) + "\"base\":\"content\"," + json.substring(p + 1);
+}
+
 // パネルの画面 JSON に、方向キー / パッドの十字でフォーカスを動かす設定
 // ("input": {"arrow_focus_nav": true}) を足す。elements のフォーカスナビは
 // 既定で無効なので、これが無いとマウスの無い機種でパネルを操作できない。
@@ -333,7 +344,7 @@ class DemoWindow extends Window
     {
         closePanel();
         panel = new global.DemoPanel(this);
-        var ok = panel.showJson(withPadNav(json));
+        var ok = panel.showJson(withPadNav(withContentBase(json)));
         if (!ok) { invalidate panel; panel = void; }
         return ok;
     }
@@ -425,7 +436,8 @@ class DemoScene
     function closePanel()         { window.shellClosePanel(); }
     // GL シーン用: OGLDrawDevice 派生を drawDevice に設定し、ツリーを透過にする。
     // device の onDraw は GL 描画後に this.texture (レイヤツリー) を合成すること。
-    function enableGL(device)     { window.enableGLMode(device); }
+    // 切り替えられなかったら false (OpenGL 系の DrawDevice が使えない起動のしかた)。
+    function enableGL(device)     { return window.enableGLMode(device); }
 }
 
 // ======================================================================
@@ -827,13 +839,22 @@ class DemoShell extends Window
     //     見せる。GL の onDraw は最後に this.texture (ツリー) を合成する前提。
     //     primary/base/stage を ltAlpha + 透明クリアにし、bar/fps (opaque) と
     //     stage 上の HUD だけが GL の上に重なる。switchTo で opaque に復帰する。
+    //     切り替えられない起動のしかたなら false を返す。 SDL3 ビルドを
+    //     -drawdevice=sdl で起動すると、実行中に OpenGL 系の DrawDevice へは
+    //     切り替えられない (代入が例外になり、窓も使えない状態になる) ので、
+    //     代入する前に起動オプションで判断する。
     function enableGLMode(device)
     {
+        if (System.getArgument("-drawdevice") == "sdl") {
+            dm("-drawdevice=sdl で起動しているので GL モードへは切り替えません");
+            return false;
+        }
         drawDevice = device;
         _glMode = true;
         primary.type = ltAlpha; primary.fillRect(0, 0, W, H, 0x00000000);
         base.type = ltAlpha;    base.fillRect(0, 0, W, H, 0x00000000);
         stage.type = ltAlpha;   stage.fillRect(0, 0, W, H, 0x00000000);
+        return true;
     }
 
     // --- FPS -------------------------------------------------------------
@@ -868,7 +889,7 @@ class DemoShell extends Window
         // ホスト Window (シェル) へ素通しする。シェル操作に必須のキー (ESC /
         // PgUp/PgDn / パッド B/LB/RB) は registerHotKey 済みなのでパネルより
         // 優先で onKeyDown へ届く (キーを奪われてシーン切替不能にはならない)。
-        var ok = panel.showJson(withPadNav(json), true, false);
+        var ok = panel.showJson(withPadNav(withContentBase(json)), true, false);
         if (!ok) { invalidate panel; panel = void; }
         return ok;
     }

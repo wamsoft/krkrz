@@ -31,16 +31,19 @@
     { "name": "PL_MPEG",                         "group": "video",       "license": "MIT",                         "file": "texts/pl_mpeg.txt" },
 
     { "name": "Elements (cycfi)",                "group": "ui",          "license": "MIT",                         "file": "../external/elements/LICENSE" },
-    { "name": "ThorVG",                          "group": "ui",          "license": "MIT",                         "file": "../external/elements/external/thorvg/LICENSE" },
+    { "name": "ThorVG",                          "group": "ui",          "license": "MIT",                         "file": "../external/elements/external/thorvg/LICENSE", "when": "TVP_LICENSE_WITH_THORVG", "note": "Elements の描画に ThorVG を使う構成 (KRKRZ_ELEMENTS_THORVG=ON) のみ" },
     { "name": "JerryScript",                     "group": "ui",          "license": "Apache-2.0",                  "file": "texts/jerryscript.txt", "when": "TVP_LICENSE_WITH_LOTTIE", "note": "Lottie Expressions の式評価用" },
     { "name": "RapidJSON",                       "group": "ui",          "license": "MIT",                         "file": "texts/rapidjson.txt", "when": "TVP_LICENSE_WITH_LOTTIE", "note": "Lottie パーサ用" },
 
     { "name": "SDL3",                            "group": "platform",    "license": "Zlib",                        "file": "texts/sdl3.txt", "note": "SDL バリアントのみ" },
     { "name": "glad",                            "group": "platform",    "license": "WTFPL / CC0-1.0 + Apache-2.0","file": "texts/glad.txt", "note": "生成コードと Khronos 仕様で条件が分かれる" },
-    { "name": "ANGLE",                           "group": "platform",    "license": "BSD-3-Clause",                "file": "texts/angle.txt", "when": "TVP_LICENSE_WITH_ANGLE", "note": "libEGL / libGLESv2 を同梱する構成で必要。現状どのビルドも同梱していないのでマクロを定義する箇所は無い" },
+    { "name": "ANGLE",                           "group": "platform",    "license": "BSD-3-Clause",                "file": "texts/angle.txt", "when": "TVP_LICENSE_WITH_ANGLE", "note": "libEGL / libGLESv2 を同梱する構成 (macOS) で必要。CMakeLists.txt の同梱処理の隣で定義する" },
     { "name": "D3DCompiler",                     "group": "platform",    "license": "Microsoft 再頒布可能",        "file": "texts/d3dcompiler.txt", "when": "TVP_LICENSE_WITH_D3DCOMPILER", "note": "非 OSS。Windows SDK の再頒布可能コンポーネント。d3dcompiler へ直接リンクする WIN バリアントのみ" },
     { "name": "SDL_GameControllerDB",            "group": "platform",    "license": "Zlib",                        "file": "texts/gamecontrollerdb.txt" },
-    {"name": "appserve", "group": "platform", "license": "MIT", "file": "../external/appserve/LICENSE", "when": "TVP_LICENSE_WITH_APPSERVE", "note": "エンジン設定 (-userconf) の画面を出すローカル HTTP サーバ。KRKRZ_USERCONF_WEB (デスクトップ) のみ"},
+    {"name": "PocketJS", "group": "platform", "license": "MIT", "file": "texts/pocketjs.txt", "when": "TVP_LICENSE_WITH_POCKETJS", "note": "エンジン設定 (-userconf) とバージョン情報 (-about) の画面。KRKRZ_USERCONF (デスクトップ) のみ"},
+    {"name": "PocketJS (Rust crates)", "group": "platform", "license": "MIT / Apache-2.0 / Zlib", "file": "texts/pocketjs-crates.txt", "when": "TVP_LICENSE_WITH_POCKETJS", "note": "PocketJS の実行時ライブラリに入る Rust のクレート一式"},
+    {"name": "kzpocket", "group": "platform", "license": "MIT", "file": "../external/kzpocket/LICENSE", "when": "TVP_LICENSE_WITH_POCKETJS", "note": "PocketJS をホストするライブラリ"},
+    {"name": "QuickJS-NG", "group": "platform", "license": "MIT", "file": "../external/kzpocket/external/quickjs-ng/LICENSE", "when": "TVP_LICENSE_WITH_POCKETJS", "note": "PocketJS の画面を動かす JavaScript エンジン"},
 
     { "name": "Noto Fonts",                      "group": "font",        "license": "OFL-1.1",                     "file": "texts/fonts-noto.txt" },
     { "name": "Roboto",                          "group": "font",        "license": "Apache-2.0",                  "file": "texts/fonts-roboto.txt" },

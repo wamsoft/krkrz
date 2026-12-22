@@ -60,7 +60,7 @@ I18n.add(%[
     "softkey_ime.is.cancel"    => %[ ja : "(キャンセル)",       en : "(cancelled)" ],
     "softkey_ime.panel.title"  => %[ ja : "入力の設定",         en : "Input settings" ],
     "softkey_ime.panel.ime"    => %[ ja : "IME モード (Layer.imeMode)", en : "IME mode (Layer.imeMode)" ],
-    "softkey_ime.panel.vk"     => %[ ja : "仮想キーボード (ElementsDialog.virtualKeyboard)", en : "Virtual keyboard (ElementsDialog.virtualKeyboard)" ],
+    "softkey_ime.panel.vk"     => %[ ja : "仮想キーボード (virtualKeyboard)", en : "Virtual keyboard (virtualKeyboard)" ],
     "softkey_ime.panel.ebox"   => %[ ja : "Elements 入力欄 (クリックで focus)", en : "Elements input box (click to focus)" ],
     "softkey_ime.panel.eboxph" => %[ ja : "ここに focus すると仮想キーボード", en : "Focus here for the virtual keyboard" ],
     "softkey_ime.panel.copy"   => %[ ja : "コピー",             en : "Copy" ],

@@ -4,7 +4,7 @@
 
 WINVER (BasicDrawDevice) が overlay 動画を pull 型で合成するのと同じ構造を、SDL / OGL 等の
 generic 系 DrawDevice にも広げるための土台。generic 版 VideoOverlay
-(generic/visual/VideoOvlImpl.cpp、SDL / OGL / NX / PS5 で共有) は、この中立 IF 越しに
+(generic/visual/VideoOvlImpl.cpp、SDL / OGL / 家庭用機で共有) は、この中立 IF 越しに
 「フレームを渡す」「DrawDevice へ登録する」を行い、実体 (SDL_Renderer / GL へ描く presenter) は
 各環境が factory 経由で供給する。これにより generic 側は特定の描画 API に依存しない。
 

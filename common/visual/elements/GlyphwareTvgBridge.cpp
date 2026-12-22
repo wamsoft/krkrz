@@ -278,7 +278,10 @@ struct tTVPGwBridgeInstaller
 		gTVPGwBridge.glyphOutline = GwGlyphOutline;
 		gTVPGwBridge.shapeRun = GwShapeRun;
 		gTVPGwBridge.isVariable = GwIsVariable;
-		tvgGwSetBridge(&gTVPGwBridge);
+#if !defined(ELEMENTS_USE_THORVG) || ELEMENTS_USE_THORVG
+		tvgGwSetBridge(&gTVPGwBridge);   // 本体の ThorVG (Elements) へ
+#endif
+		// プラグインが自分の ThorVG へ入れる分 (本体が ThorVG を持たなくても渡す)
 		TVPSetFontTvgBridgePointer(&gTVPGwBridge);
 	}
 } gTVPGwBridgeInstaller;

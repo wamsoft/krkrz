@@ -257,6 +257,8 @@ private:
 	void DoCrossFade(void *dest, void *src1, void *src2, tjs_int samples,
 		tjs_int ratiostart, tjs_int ratioend);
 
+	void FillSilence(tjs_uint8 *buf, tjs_uint decoded, tjs_int samples);
+
 	void ClearCrossFadeInformation();
 
 //--- flag manupulation by label expression

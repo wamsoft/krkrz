@@ -32,6 +32,7 @@
 #include "GraphicsLoadThread.h"
 #include <cstdlib>
 #include <cmath>
+#include <vector>
 #include "StorageImpl.h"
 #include "StorageCache.h"  // P3: file→decode auto-drop の TVPClearStorageCache 用
 
@@ -2367,6 +2368,37 @@ tjs_uint64 TVPGetGraphicCacheLimit()
 }
 //---------------------------------------------------------------------------
 
-
-
-
+//---------------------------------------------------------------------------
+// ベクタ画像 (SVG など) を画素にする口 (描き手はプラグインが登録する)
+//---------------------------------------------------------------------------
+static std::vector<tTVPVectorImageRasterizer> &TVPVectorImageRasterizers()
+{
+	static std::vector<tTVPVectorImageRasterizer> list;
+	return list;
+}
+void TVPRegisterVectorImageRasterizer(tTVPVectorImageRasterizer func)
+{
+	if (!func) return;
+	auto &list = TVPVectorImageRasterizers();
+	for (auto f : list) if (f == func) return;
+	list.push_back(func);
+}
+void TVPUnregisterVectorImageRasterizer(tTVPVectorImageRasterizer func)
+{
+	auto &list = TVPVectorImageRasterizers();
+	for (auto it = list.begin(); it != list.end(); ++it)
+		if (*it == func) { list.erase(it); return; }
+}
+bool TVPHasVectorImageRasterizer()
+{
+	return !TVPVectorImageRasterizers().empty();
+}
+bool TVPRasterizeVectorImage(const tjs_uint8 *data, tjs_uint size, const tjs_char *ext,
+	tjs_real scale, tTVPVectorImageAlloc alloc, void *ctx, tjs_real *naturalw, tjs_real *naturalh)
+{
+	auto &list = TVPVectorImageRasterizers();
+	for (auto it = list.rbegin(); it != list.rend(); ++it)
+		if ((*it)(data, size, ext, scale, alloc, ctx, naturalw, naturalh)) return true;
+	return false;
+}
+//---------------------------------------------------------------------------

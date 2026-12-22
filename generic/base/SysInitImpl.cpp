@@ -37,6 +37,7 @@
 #include "TickCount.h"
 #include "CharacterSet.h"
 #include "REPL.h"                 // TVPDestroyREPL (REPL/Web ハンドラ closure を解放)
+#include "WinConsole.h"           // TVPWriteStdOutText (-printdatapath)
 
 
 //---------------------------------------------------------------------------
@@ -492,6 +493,13 @@ void TVPAfterSystemInit()
 void TVPBeforeSystemUninit()
 {
 	// TVPDumpHWException(); // dump cached hw exceptoin
+
+	// 画像読込みスレッドはスクリプトエンジンやフォント系の後片付けより先に止める
+	// (tTVPApplication::StopImageLoadThread のコメント参照)
+	if( Application ) Application->StopImageLoadThread();
+	// ファイルキャッシュのスレッドも同じ理由で先に止める
+	// (tTVPApplication::StopFileCacheThread のコメント参照)
+	if( Application ) Application->StopFileCacheThread();
 }
 //---------------------------------------------------------------------------
 
@@ -739,6 +747,26 @@ void TVPEnsureDataPathDirectory()
 	}
 }
 //---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
+// TVPCheckPrintDataPath
+//---------------------------------------------------------------------------
+// -printdatapath : データ保存場所を標準出力へ出す (外部ツールがセーブの場所を調べる口)。
+// WINVER (win32/base/SysInitImpl.cpp) と同じく設定ファイルではなく実際のコマンドラインだけを見て、
+// 保存先フォルダは作らない。出したら true (呼び出し側はそのまま終了する)
+static void TVPInitProgramArgumentsAndDataPath(bool stop_after_datapath_got);
+bool TVPCheckPrintDataPath()
+{
+	for(tjs_int i = 1; i < Application->GetArgumentCount(); i++)
+	{
+		if(!TJS_strcmp(Application->GetArgument(i), TJS_W("-printdatapath")))
+		{
+			TVPInitProgramArgumentsAndDataPath(true);
+			TVPWriteStdOutText((TVPNativeDataPath + TJS_W("\n")).c_str());
+			return true;
+		}
+	}
+	return false;
+}
 static void PushAllCommandlineArguments()
 {
 	// store arguments given by commandline to "TVPProgramArguments"

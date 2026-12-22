@@ -263,6 +263,10 @@ TVPCreateMoviePlayer(IMovieReadStream *stream, const char *filename, bool prefer
 
   tTVPMoviePlayer *player = new tTVPMoviePlayer();
   if (player->OpenStream(stream, preferYUV)) {
+    // 成功時は callee が release する契約 (上の MPEG-1 経路と同じ)。movie-player は
+    // 使う間だけ自分で AddRef/Release するので、ここで生成時の参照を手放さないと
+    // ストリーム (= 動画ファイルの fd) が動画 1 本ごとに 1 つ開いたまま残る。
+    stream->Release();
     return player;
   }
   delete player;

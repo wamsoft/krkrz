@@ -94,6 +94,9 @@ ttstr TVPGetElementsDefaultFontFamily();
 //!        Elements 内蔵の素朴な幅貪欲 wrap にフォールバックする。
 //!        EnsureRuntimeInitialized から呼ばれる (多重呼出は無害)。
 void TVPInstallElementsBlockTextBackend();
+// 文字の塗りを glyphware のグリフビットマップで行う (既定。ThorVG 入りのビルドは
+// -elementstext=thorvg で ThorVG へ戻せる)
+void TVPInstallElementsGlyphwareTextBackend();
 
 //! @brief 実行時画像ストアへ storage path のファイルを name で登録する。
 //!        jsonc からは "mem://<name>" で参照 (image ウィジェット等)。

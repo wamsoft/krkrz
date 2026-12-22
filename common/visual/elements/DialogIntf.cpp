@@ -1614,8 +1614,8 @@ tTJSNC_Dialog::tTJSNC_Dialog() : inherited(TJS_W("ElementsDialog"))
 	TJS_END_NATIVE_PROP_DECL(fontLanguages)
 	//---------------------------------------------------------------------------
 	// virtualKeyboard プロパティ (static 相当):
-	//   テキスト欄に focus が入ったとき、 OS のソフトキーボード (NX の swkbd
-	//   アプレット / PS5 の IME ダイアログ) の代わりに Elements 内蔵の英数
+	//   テキスト欄に focus が入ったとき、 OS のソフトキーボード
+	//   (家庭用機の文字入力の画面など) の代わりに Elements 内蔵の英数
 	//   キーボードを出すかどうか。
 	//     "auto"   … 既定。 物理キーボードが接続されていないときだけ出す
 	//     "always" … 物理キーボードがあっても常に出す (テスト用)
@@ -1641,7 +1641,7 @@ tTJSNC_Dialog::tTJSNC_Dialog() : inherited(TJS_W("ElementsDialog"))
 	//---------------------------------------------------------------------------
 	// hasPhysicalKeyboard プロパティ (static 相当・読み取り専用):
 	//   物理 (ハードウェア) キーボードが接続されているか。 デスクトップは常に真。
-	//   NX / PS5 は USB キーボードの接続状態。 ゲーム側が独自ソフトキーボードを
+	//   家庭用機は USB キーボードの接続状態。 ゲーム側が独自ソフトキーボードを
 	//   出すかどうかの判断に使う。
 	TJS_BEGIN_NATIVE_PROP_DECL(hasPhysicalKeyboard)
 	{
@@ -1872,7 +1872,7 @@ tTJSNC_Dialog::tTJSNC_Dialog() : inherited(TJS_W("ElementsDialog"))
 	{
 		TJS_BEGIN_NATIVE_PROP_GETTER
 		{
-			*result = elements_modal::focus_ring_enabled();
+			*result = tTVPElementsDialogManager::Instance().FocusRingReported();
 			return TJS_S_OK;
 		}
 		TJS_END_NATIVE_PROP_GETTER

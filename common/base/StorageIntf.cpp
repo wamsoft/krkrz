@@ -320,6 +320,10 @@ void TVPClearDecodeTargetExtensions()
 bool TVPIsDecodeTargetFile(const ttstr &name)
 {
 	if(name.IsEmpty()) return false;
+	// 先読みはワーカースレッドでストリームを開く。file:// 以外のメディア (プラグインの
+	// psb:// 等) はメインスレッド前提で、開く途中で TJS を実行するものもあるため対象外にする
+	// (ワーカーで TJS が走るとメインスレッドと競合してオブジェクトや文字列が壊れる)
+	if(!TVPIsCacheTargetFile(name)) return false;
 	ttstr ext = TVPExtractStorageExt(name);
 	return TVPIsDecodeTargetExtension(ext);
 }
@@ -2269,7 +2273,7 @@ static void TVPForgetStoragePath(const ttstr &raw, const ttstr &normalized)
 static bool TVPResizeLocalFile(const ttstr &nativeName, tjs_uint64 size)
 {
 #if defined(NN_NINTENDO_SDK)
-	// NX の libc++ は std::filesystem::resize_file を持たない
+	// 家庭用機の libc++ は std::filesystem::resize_file を持たない
 	return false;
 #else
 #ifdef _WIN32
@@ -2320,7 +2324,7 @@ static void TVPStoreFileTimeAsDate(tTJSVariant &store, tjs_uint64 filetime)
 static ttstr TVPGetCurrentDirectoryStorageName()
 {
 #if defined(NN_NINTENDO_SDK)
-	// NX の libc++ は std::filesystem::current_path を持たない (カレントディレクトリの概念も無い)
+	// 家庭用機の libc++ は std::filesystem::current_path を持たない (カレントディレクトリの概念も無い)
 	return ttstr();
 #else
 	std::error_code ec;

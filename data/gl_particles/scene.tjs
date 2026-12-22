@@ -182,16 +182,20 @@ class GLParticlesScene extends DemoScene
     {
         emitters = [ I18n.t("gl_particles.emit.fountain"), I18n.t("gl_particles.emit.radial"), I18n.t("gl_particles.emit.rising") ];
         blends = [ %[ name:I18n.t("gl_particles.blend.add"), mode:"add" ], %[ name:I18n.t("gl_particles.blend.alpha"), mode:"alpha" ] ];
-        if (typeof global.Window.OGLDrawDevice == "undefined") {
+        var ok = typeof global.Window.OGLDrawDevice != "undefined";
+        if (ok) {
+            lastTick = System.getTickCount(); fpsTick = lastTick;
+            dev = new ParticleDevice(this);
+            ok = enableGL(dev);
+            if (!ok) { invalidate dev; dev = void; }
+        }
+        if (!ok) {
             stage.font.height = 26;
             stage.drawText(40, 40, I18n.t("gl_particles.noogl"), 0xd0a0a0, 255);
             stage.update();
             setInfo(I18n.t("gl_particles.noogl.info"));
             return;
         }
-        lastTick = System.getTickCount(); fpsTick = lastTick;
-        dev = new ParticleDevice(this);
-        enableGL(dev);
         drawHud();
         setInfo(I18n.t("gl_particles.info"));
         showPanelDict(panelDict());

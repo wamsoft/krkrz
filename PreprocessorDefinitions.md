@@ -22,11 +22,11 @@ picojson の int64 サポート。CMakeLists.txt の `add_compile_definitions` �
 **ビルド全体 (elements_modal 含む) に常時定義**されます。picojson はヘッダオンリーで
 inline メソッドが COMDAT 統合されるため、TU ごとに定義有無が混在すると型 enum の
 値ズレによる ODR 違反となり、リンク順依存で type mismatch 例外が発生します
-(NX リンクで実際に発火)。TU ローカルで `#define` しないこと。
+(家庭用機リンクで実際に発火)。TU ローカルで `#define` しないこと。
 整数リテラルは `int64_t` で保持され `is<double>()` が false になるので、数値読取りは
 両型を見る (`ReadOptionDescUtil.cpp` / elements_modal `number_of` 参照)。
 
-### KRKRZ\_ENABLE\_DAP (Phase 2 以降で導入予定)
+### KRKRZ\_ENABLE\_DAP
 VSCode Debug Adapter Protocol サーバを内蔵してビルドします。
 デフォルトは ON。`-dap=<port>` コマンドラインオプションでサーバを起動。
 
@@ -54,8 +54,8 @@ CMake オプション `KRKRZ_USE_LOGCORE` で制御され、デスクトップ�
     TJS_HOST_IS_BIG_ENDIAN
     TJS_DEBUG_DUMP_STRING
     TJS_DEBUG_TRACE
-    TJS_DEBUG_PROFILE_TIMETJS_DEBUG_UNRELEASED_STRING
-    TJS_DEBUG_CHECK_STRING_HEAP_INTEGRITY
+    TJS_DEBUG_PROFILE_TIME
+    TJS_DEBUG_UNRELEASED_STRING
     TJS_DEBUG_CHECK_STRING_HEAP_INTEGRITY
     TJS_HS_DEBUG_CHAIN
     TJS_STRICT_ERROR_CODE_CHECK
@@ -78,14 +78,13 @@ CMake オプション `KRKRZ_USE_LOGCORE` で制御され、デスクトップ�
     TVP_TRANS_SHOW_FPS
     
     // 以下リリースビルド時有効なもの
-    TJS_TEXT_OUT_CRLF
+    TJS_TEXT_OUT_CRLF                   (Windows のみ)
     TJS_JP_LOCALIZED
-    TJS_DEBUG_DUMP_STRING
+    TJS_DEBUG_DUMP_STRING               (WINVER のみ)
     TVP_LOG_TO_COMMANDLINE_CONSOLE
-    DISABLE_EMBEDDED_GAME_PAD
-    TVP_REPORT_HW_EXCEPTION
+    TVP_REPORT_HW_EXCEPTION             (WINVER のみ)
     TVP_ENABLE_EXECUTE_AT_EXCEPTION
 
-    TVP_NO_NORMALIZE_PATH               パス取得時にノーマライズしない
-    TVP_AUTOPATH_IGNORECASE             自動パス検索時に case を無視する
+    TVP_NO_NORMALIZE_PATH               パス取得時にノーマライズしない (Windows 以外で定義)
+    TVP_AUTOPATH_IGNORECASE             自動パス検索時に case を無視する (既定で定義)
     TVP_LOCALFILE_FORCE_CASESENSITIVE   ローカルパス検索時に caseを強制参照（WIN用）

@@ -71,6 +71,23 @@ typedef intptr_t tjs_intptr_t;
 typedef uintptr_t tjs_uintptr_t;
 
 
+#if defined(_WIN32)
+#include <winapifamily.h>
+#if !WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_APP | WINAPI_PARTITION_SYSTEM)
+// WINAPI_FAMILY_GAMES (Xbox) では wingdi.h の RGBQUAD / BITMAPINFO が定義されない
+// (BITMAPINFOHEADER は定義される)
+#define TVP_NEED_BITMAPINFO_DEF
+#include <windows.h> // BITMAPINFOHEADER
+#endif
+
+// Win32 のデスクトップ向け API (コンソール / シェル / GDI / リソース列挙など) が使えるか。
+// WINAPI_FAMILY_GAMES (Xbox) は _WIN32 だがこれらが無いので、 該当箇所は
+// _WIN32 ではなくこちらで判定する。
+#if WINAPI_FAMILY_PARTITION(WINAPI_PARTITION_DESKTOP)
+#define TVP_WIN32_DESKTOP
+#endif
+#endif
+
 #if !defined(_WIN32)
 typedef struct tagBITMAPINFOHEADER{
     uint32_t      biSize;
@@ -85,6 +102,9 @@ typedef struct tagBITMAPINFOHEADER{
     uint32_t      biClrUsed;
     uint32_t      biClrImportant;
 } BITMAPINFOHEADER, *PBITMAPINFOHEADER;
+#endif
+
+#if !defined(_WIN32) || defined(TVP_NEED_BITMAPINFO_DEF)
 
 typedef struct tagRGBQUAD {
 	uint8_t    rgbBlue;
@@ -97,7 +117,9 @@ typedef struct tagBITMAPINFO {
     BITMAPINFOHEADER    bmiHeader;
     RGBQUAD             bmiColors[1];
 } BITMAPINFO, *PBITMAPINFO;
+#endif
 
+#if !defined(_WIN32)
 typedef int32_t HRESULT;
 #define S_OK 0
 #define E_FAIL 0x80004005
@@ -2144,6 +2166,8 @@ extern void * TVPImportFuncPtrc1b52e8f3578d11f369552a887e13c5b;
 extern void * TVPImportFuncPtrb94ead6de9316bc65758c5aefb564078;
 extern void * TVPImportFuncPtr8a35be936d2aca049e398a081e511c97;
 extern void * TVPImportFuncPtr5b1fa785e397e643dd09cb43c2f2f4db;
+extern void * TVPImportFuncPtrb2d686eb344c54f2d47a083bdf6ce09c;
+extern void * TVPImportFuncPtrcb1b093d0dff4a808efa6b2ef127689f;
 extern void * TVPImportFuncPtr1348697e6f4b35aed8d24d400a3b2a26;
 extern void * TVPImportFuncPtr2ca138bc7241e0682c17ce98e71b4aaf;
 extern void * TVPImportFuncPtr271e00bedba83a2d5e3cc9e9ac1c28f1;
@@ -2184,6 +2208,17 @@ extern void * TVPImportFuncPtrbee2775f2e4042043b7cb08056d2ae5c;
 extern void * TVPImportFuncPtr5fd8dfd2816a2cfd4a51cab41053d575;
 extern void * TVPImportFuncPtrf9ae2164a9808838ae76d5abbd4da3ee;
 extern void * TVPImportFuncPtrb102018b90a9c8a06052b9d3acf78edc;
+extern void * TVPImportFuncPtrf1ae35411717b3e50c63b5d02804e22f;
+extern void * TVPImportFuncPtr31829129e1293574dd5f77180fd07fa1;
+extern void * TVPImportFuncPtr4300435dbecba8a03ee2ab978e61af93;
+extern void * TVPImportFuncPtr1c0c0d95543e1103c72f1e1cdba8c04c;
+extern void * TVPImportFuncPtr31ecaf8e32082869ec3422a24817bc87;
+extern void * TVPImportFuncPtrb59fa430a53376f458c45cca6b486c77;
+extern void * TVPImportFuncPtr3c32e0c82a4492f1de1ff4a09cb75ed6;
+extern void * TVPImportFuncPtr4ba2b269d6d8b035a164c9ca04441f95;
+extern void * TVPImportFuncPtrea638e269eebf9e1432ff37a443926a8;
+extern void * TVPImportFuncPtr05e8dc8a40d2fa9e0332c1d23fbd937f;
+extern void * TVPImportFuncPtr22530799e9865f3e4dbb2220c36ea9c8;
 extern void * TVPImportFuncPtr9982ebedc12d343cb098e2a7b25bdef1;
 extern void * TVPImportFuncPtr81eeacbed5ee6129bef4b370e28b5d10;
 extern void * TVPImportFuncPtr6ed1088905d99012d2fb5827ea19527e;
@@ -5158,6 +5193,26 @@ typedef void (*tTVPGraphicSaveHandlerForPlugin)(void* formatdata, void* callback
 
 
 //---------------------------------------------------------------------------
+// ベクタ画像 (SVG など) を画素にする口
+//---------------------------------------------------------------------------
+// 本体は SVG を描く部品を持たない。SVG を描けるプラグインがここに描き手を登録すると、
+// 本体で画像を使う所 (Elements の画像・パッドのアイコン) が SVG を使えるようになる。
+//   data / size : ファイルの中身。ext : 拡張子 (小文字、"." 無し。例 "svg")
+//   scale       : 本来の大きさに掛ける倍率 (> 0)
+//   alloc(ctx, w, h) : 結果の置き場を得る (w * h 個の前乗算 ARGB8888、行の詰め無し)。
+//                      w, h は本来の大きさ × scale を切り上げた値。1 回だけ呼ぶ。null なら諦める
+//   naturalw / naturalh : 本来の大きさ (px) を返す
+// 戻り値: 描けたら true。知らない形式・壊れたデータなら false (alloc を呼ぶ前に返してよい)
+// どの関数もメインスレッドから呼ばれる。
+// 古い tp_stub にはこの口が無いので、プラグインは #ifdef TVP_HAS_VECTOR_IMAGE_API でガードする
+#define TVP_HAS_VECTOR_IMAGE_API 1
+typedef tjs_uint32 * (*tTVPVectorImageAlloc)(void *ctx, tjs_int w, tjs_int h);
+typedef bool (*tTVPVectorImageRasterizer)(const tjs_uint8 *data, tjs_uint size,
+	const tjs_char *ext, tjs_real scale, tTVPVectorImageAlloc alloc, void *ctx,
+	tjs_real *naturalw, tjs_real *naturalh);
+
+
+//---------------------------------------------------------------------------
 // font ralated constants
 //---------------------------------------------------------------------------
 #define TVP_TF_ITALIC    0x0100
@@ -6773,6 +6828,13 @@ public:
 	//! @brief 現在の動画フレーム (+ mixer 追加画像) を ctx.RenderTarget へ描画する。
 	//! @return 何か描いたら true。まだフレームが無い等で描かなければ false。
 	virtual bool TJS_INTF_METHOD RenderVideoFrame( const tTVPVideoPresenterContext & ctx ) = 0;
+
+	//! @brief overlay が表示状態か。false の間 DrawDevice はゲーム画面を描く。既定実装は true。
+	virtual bool TJS_INTF_METHOD IsVisible() const { return true; }
+
+	//! @brief 動画が画面全体を覆うか (再生矩形が未指定)。false のとき DrawDevice は
+	//!        ゲーム画面を描いてから RenderVideoFrame で動画を重ねる。既定実装は true。
+	virtual bool TJS_INTF_METHOD CoversScreen() const { return true; }
 };
 
 //! @brief DrawDevice 側が実装する presenter 登録インターフェース
@@ -6858,6 +6920,124 @@ public:
 	//! このDrawDeviceが所有するダイアログ描画アダプタ。 DrawDevice が所有し続ける
 	//! (呼出側は delete しない)。 未対応 DrawDevice / まだ生成前は nullptr を返してよい。
 	virtual iTVPDialogRenderer* GetDialogRenderer() = 0;
+};
+
+
+//---------------------------------------------------------------------------
+// プラグインへ GPU を渡す口の存在判定マクロ
+//   古い tp_stub には TVPGpu* の宣言が無いので、プラグインの GPU 版の経路は
+//   #ifdef TVP_HAS_GPU_PLUGIN_API でガードする。
+//---------------------------------------------------------------------------
+#define TVP_HAS_GPU_PLUGIN_API 1
+
+//! tTVPGpuTextureInfo::flags
+#define TVP_GPU_TEXTURE_RENDER_TARGET 0x00000001   // 描画先 (色の書き込み先) にできる
+
+//! GPU テクスチャの情報。呼ぶ側が size に sizeof(tTVPGpuTextureInfo) を入れて渡す
+//! (本体はその大きさまで書く。後から項目を足しても古いプラグインが壊れない)
+struct tTVPGpuTextureInfo
+{
+	tjs_uint32 size;
+	void * texture;              // SDL_GPUTexture*
+	tjs_uint32 format;           // SDL_GPUTextureFormat (B8G8R8A8 の無い機種では R8G8B8A8。色の意味は同じ)
+	tjs_uint32 width, height;    // 描画に使う大きさ
+	tjs_uint32 memoryWidth, memoryHeight;   // 実体の大きさ
+	tjs_uint32 flags;            // TVP_GPU_TEXTURE_*
+};
+
+//---------------------------------------------------------------------------
+// 2D メッシュの描画 (TVPGpuDrawMesh2D)
+//   モーション系・Live2D のような «テクスチャ付き 2D メッシュ + 合成モード + ステンシルのマスク»
+//   の描画を本体が代わりに行う。プラグインはシェーダーやパイプラインを持たなくてよい。
+//   設計は doc/CanvasGPU.md «2D メッシュの描画»。
+//---------------------------------------------------------------------------
+#define TVP_HAS_GPU_MESH2D_API 1
+
+//! tTVPGpuMesh2DItem::type
+#define TVP_MESH2D_ITEM_DRAW            0   // メッシュを描く
+#define TVP_MESH2D_ITEM_CLEAR_STENCIL   1   // ステンシルを stencilRef で塗りつぶす (マスクを作り始める)
+
+//! tTVPGpuMesh2DItem::flags
+#define TVP_MESH2D_FLAG_CLIP            0x00000001   // clip の矩形で切る
+#define TVP_MESH2D_FLAG_ALPHA_MULADD    0x00000002   // マスクの形を書くとき α = α * alphaMul + alphaAdd
+#define TVP_MESH2D_FLAG_TRIANGLE_STRIP  0x00000004   // インデックスを三角形の帯として読む (無ければ三角形の列)
+
+//! tTVPGpuMesh2DItem::blend (色は «そのままの α» の画素。描画先は Canvas と同じ扱い)
+#define TVP_MESH2D_BLEND_ALPHA          0   // 通常
+#define TVP_MESH2D_BLEND_OPAQUE         1   // 合成しない (上書き)
+#define TVP_MESH2D_BLEND_ADD_ALPHA      2   // 加算 (src * a + dst)
+#define TVP_MESH2D_BLEND_ADD            3   // 加算 (src + dst)
+#define TVP_MESH2D_BLEND_SUBTRACT       4   // 減算 (dst - src * a)
+#define TVP_MESH2D_BLEND_MULTIPLY       5   // 乗算 (src * dst + dst * (1 - a))。post に MUL_ALPHA を組み合わせる
+#define TVP_MESH2D_BLEND_SCREEN         6   // スクリーン (src + dst * (1 - src))。post に MUL_ALPHA を組み合わせる
+#define TVP_MESH2D_BLEND_EMBED          7   // 描画先の不透明な部分の隙間へ流し込む
+#define TVP_MESH2D_BLEND_PREMULTIPLIED  8   // α を掛け済みの画素の通常合成
+
+//! tTVPGpuMesh2DItem::stencil (マスク)
+#define TVP_MESH2D_STENCIL_NONE         0   // 使わない
+#define TVP_MESH2D_STENCIL_WRITE        1   // 形を書く: ステンシルを stencilRef にする (色は書かない)
+#define TVP_MESH2D_STENCIL_INCREMENT    2   // 形を書く: stencilRef と同じところを +1 (内側のマスク)
+#define TVP_MESH2D_STENCIL_DECREMENT    3   // 形を書く: stencilRef と同じところを -1 (外側のマスク)
+#define TVP_MESH2D_STENCIL_TEST         4   // stencilRef と同じところにだけ色を書く
+
+//! tTVPGpuMesh2DItem::filter (色フィルタ。filterColor の a が強さ)
+#define TVP_MESH2D_FILTER_NONE          0
+#define TVP_MESH2D_FILTER_BLEND         1   // filterColor へ寄せる
+#define TVP_MESH2D_FILTER_ADD           2
+#define TVP_MESH2D_FILTER_SUBTRACT      3
+#define TVP_MESH2D_FILTER_NEGATE        4   // 色を反転する
+#define TVP_MESH2D_FILTER_GRAYSCALE     5   // 頂点色を掛ける前にグレースケールにする
+
+//! tTVPGpuMesh2DItem::post (合成モードと組で使う後処理)
+#define TVP_MESH2D_POST_NONE            0
+#define TVP_MESH2D_POST_INVERT          1   // rgb = 1 - rgb (焼き込み (リニア) を減算で作る)
+#define TVP_MESH2D_POST_MUL_ALPHA       2   // rgb *= a (乗算・スクリーン)
+#define TVP_MESH2D_POST_ALPHA_CUTOFF    3   // a が 0 の画素を捨てる (EMBED)
+
+//! TVPGpuCreateMesh2DTexture の flags
+#define TVP_MESH2D_TEXTURE_MIPMAPS      0x00000001   // ミップマップを持つ (縮小して描くと滑らか。書き換えるたびに作り直す)
+
+//! TVPGpuUpdateMesh2DTexture の画素の並び
+#define TVP_MESH2D_PIXEL_BGRA           0   // B,G,R,A (吉里吉里の Bitmap と同じ)
+#define TVP_MESH2D_PIXEL_RGBA           1   // R,G,B,A
+
+//! 描画 1 回ぶん (呼ぶ側が tTVPGpuMesh2DBatch::itemSize に sizeof を入れる)
+struct tTVPGpuMesh2DItem
+{
+	tjs_uint32 type;             // TVP_MESH2D_ITEM_*
+	tjs_uint32 flags;            // TVP_MESH2D_FLAG_*
+	void * texture;              // TVPGpuCreateMesh2DTexture の戻り値。nullptr なら白
+	tjs_uint32 blend;            // TVP_MESH2D_BLEND_*
+	tjs_uint32 stencil;          // TVP_MESH2D_STENCIL_*
+	tjs_uint32 stencilRef;       // ステンシルの参照値 (CLEAR_STENCIL では塗りつぶす値)
+	tjs_uint32 firstIndex;       // インデックス配列の開始位置
+	tjs_uint32 indexCount;
+	tjs_int32 baseVertex;        // インデックスに足す値
+	tjs_uint32 filter;           // TVP_MESH2D_FILTER_*
+	tjs_uint32 post;             // TVP_MESH2D_POST_*
+	float colorScale;            // 頂点色の rgb の倍率 (頂点色 2 倍なら 2)
+	float filterColor[4];        // 色フィルタの色 (0〜1)。a が強さ
+	float screenColor[3];        // スクリーン色 (0〜1。rgb + s - rgb * s)。使わなければ 0
+	float alphaMul, alphaAdd;    // TVP_MESH2D_FLAG_ALPHA_MULADD のとき
+	float clip[4];               // left, top, right, bottom (メッシュの座標。TVP_MESH2D_FLAG_CLIP のとき)
+};
+
+//! メッシュの集まり。頂点は matrix で描画先の座標 (Canvas の行列を掛ける前) へ移す
+struct tTVPGpuMesh2DBatch
+{
+	tjs_uint32 size;             // = sizeof(tTVPGpuMesh2DBatch)
+	tjs_uint32 itemSize;         // = sizeof(tTVPGpuMesh2DItem)
+	float matrix[6];             // x' = m0*x + m2*y + m4, y' = m1*x + m3*y + m5
+	float opacity;               // 全体の不透明度 (0〜1)
+	float maskThreshold;         // マスクの形に入れる α の下限 (この値以下は捨てる。0 なら 64/255)
+	const float * positions;     // x, y を vertexCount 組
+	const float * texCoords;     // u, v を vertexCount 組 (左上が 0,0)
+	const tjs_uint32 * colors;   // 頂点色 (メモリ上 R,G,B,A)。nullptr なら白
+	tjs_uint32 vertexCount;
+	const tjs_uint32 * indices;
+	tjs_uint32 indexCount;
+	const tTVPGpuMesh2DItem * items;
+	tjs_uint32 itemCount;
 };
 
 
@@ -9441,6 +9621,26 @@ inline void TVPClearGraphicCache()
 	typedef void (STDCALL * __functype)();
 	((__functype)(TVPImportFuncPtr5b1fa785e397e643dd09cb43c2f2f4db))();
 }
+inline void TVPRegisterVectorImageRasterizer(tTVPVectorImageRasterizer func)
+{
+	if(!TVPImportFuncPtrb2d686eb344c54f2d47a083bdf6ce09c)
+	{
+		static char funcname[] = "void ::TVPRegisterVectorImageRasterizer(tTVPVectorImageRasterizer)";
+		TVPImportFuncPtrb2d686eb344c54f2d47a083bdf6ce09c = TVPGetImportFuncPtr(funcname);
+	}
+	typedef void (STDCALL * __functype)(tTVPVectorImageRasterizer);
+	((__functype)(TVPImportFuncPtrb2d686eb344c54f2d47a083bdf6ce09c))(func);
+}
+inline void TVPUnregisterVectorImageRasterizer(tTVPVectorImageRasterizer func)
+{
+	if(!TVPImportFuncPtrcb1b093d0dff4a808efa6b2ef127689f)
+	{
+		static char funcname[] = "void ::TVPUnregisterVectorImageRasterizer(tTVPVectorImageRasterizer)";
+		TVPImportFuncPtrcb1b093d0dff4a808efa6b2ef127689f = TVPGetImportFuncPtr(funcname);
+	}
+	typedef void (STDCALL * __functype)(tTVPVectorImageRasterizer);
+	((__functype)(TVPImportFuncPtrcb1b093d0dff4a808efa6b2ef127689f))(func);
+}
 inline iTJSBinaryStream * TVPCreateFontStream(const ttstr & storage)
 {
 	if(!TVPImportFuncPtr1348697e6f4b35aed8d24d400a3b2a26)
@@ -9857,6 +10057,116 @@ inline void TVPUnregisterDialogHost(iTVPDrawDevice * device)
 	((__functype)(TVPImportFuncPtrb102018b90a9c8a06052b9d3acf78edc))(device);
 }
 #endif
+inline void * TVPGpuGetDevice()
+{
+	if(!TVPImportFuncPtrf1ae35411717b3e50c63b5d02804e22f)
+	{
+		static char funcname[] = "void * ::TVPGpuGetDevice()";
+		TVPImportFuncPtrf1ae35411717b3e50c63b5d02804e22f = TVPGetImportFuncPtr(funcname);
+	}
+	typedef void * (STDCALL * __functype)();
+	return ((__functype)(TVPImportFuncPtrf1ae35411717b3e50c63b5d02804e22f))();
+}
+inline tjs_uint32 TVPGpuGetShaderFormats()
+{
+	if(!TVPImportFuncPtr31829129e1293574dd5f77180fd07fa1)
+	{
+		static char funcname[] = "tjs_uint32 ::TVPGpuGetShaderFormats()";
+		TVPImportFuncPtr31829129e1293574dd5f77180fd07fa1 = TVPGetImportFuncPtr(funcname);
+	}
+	typedef tjs_uint32 (STDCALL * __functype)();
+	return ((__functype)(TVPImportFuncPtr31829129e1293574dd5f77180fd07fa1))();
+}
+inline bool TVPGpuGetTextureInfo(const tTJSVariant * obj , tTVPGpuTextureInfo * info)
+{
+	if(!TVPImportFuncPtr4300435dbecba8a03ee2ab978e61af93)
+	{
+		static char funcname[] = "bool ::TVPGpuGetTextureInfo(const tTJSVariant *,tTVPGpuTextureInfo *)";
+		TVPImportFuncPtr4300435dbecba8a03ee2ab978e61af93 = TVPGetImportFuncPtr(funcname);
+	}
+	typedef bool (STDCALL * __functype)(const tTJSVariant *, tTVPGpuTextureInfo *);
+	return ((__functype)(TVPImportFuncPtr4300435dbecba8a03ee2ab978e61af93))(obj, info);
+}
+inline bool TVPGpuGetCurrentTarget(tTVPGpuTextureInfo * info)
+{
+	if(!TVPImportFuncPtr1c0c0d95543e1103c72f1e1cdba8c04c)
+	{
+		static char funcname[] = "bool ::TVPGpuGetCurrentTarget(tTVPGpuTextureInfo *)";
+		TVPImportFuncPtr1c0c0d95543e1103c72f1e1cdba8c04c = TVPGetImportFuncPtr(funcname);
+	}
+	typedef bool (STDCALL * __functype)(tTVPGpuTextureInfo *);
+	return ((__functype)(TVPImportFuncPtr1c0c0d95543e1103c72f1e1cdba8c04c))(info);
+}
+inline void * TVPGpuBeginExternal()
+{
+	if(!TVPImportFuncPtr31ecaf8e32082869ec3422a24817bc87)
+	{
+		static char funcname[] = "void * ::TVPGpuBeginExternal()";
+		TVPImportFuncPtr31ecaf8e32082869ec3422a24817bc87 = TVPGetImportFuncPtr(funcname);
+	}
+	typedef void * (STDCALL * __functype)();
+	return ((__functype)(TVPImportFuncPtr31ecaf8e32082869ec3422a24817bc87))();
+}
+inline void TVPGpuEndExternal()
+{
+	if(!TVPImportFuncPtrb59fa430a53376f458c45cca6b486c77)
+	{
+		static char funcname[] = "void ::TVPGpuEndExternal()";
+		TVPImportFuncPtrb59fa430a53376f458c45cca6b486c77 = TVPGetImportFuncPtr(funcname);
+	}
+	typedef void (STDCALL * __functype)();
+	((__functype)(TVPImportFuncPtrb59fa430a53376f458c45cca6b486c77))();
+}
+inline void * TVPGpuCreateMesh2DTexture(tjs_uint width , tjs_uint height , tjs_uint32 flags)
+{
+	if(!TVPImportFuncPtr3c32e0c82a4492f1de1ff4a09cb75ed6)
+	{
+		static char funcname[] = "void * ::TVPGpuCreateMesh2DTexture(tjs_uint,tjs_uint,tjs_uint32)";
+		TVPImportFuncPtr3c32e0c82a4492f1de1ff4a09cb75ed6 = TVPGetImportFuncPtr(funcname);
+	}
+	typedef void * (STDCALL * __functype)(tjs_uint , tjs_uint , tjs_uint32);
+	return ((__functype)(TVPImportFuncPtr3c32e0c82a4492f1de1ff4a09cb75ed6))(width, height, flags);
+}
+inline bool TVPGpuUpdateMesh2DTexture(void * texture , tjs_uint x , tjs_uint y , tjs_uint width , tjs_uint height , const void * pixels , tjs_int pitch , tjs_uint32 pixelFormat)
+{
+	if(!TVPImportFuncPtr4ba2b269d6d8b035a164c9ca04441f95)
+	{
+		static char funcname[] = "bool ::TVPGpuUpdateMesh2DTexture(void *,tjs_uint,tjs_uint,tjs_uint,tjs_uint,const void *,tjs_int,tjs_uint32)";
+		TVPImportFuncPtr4ba2b269d6d8b035a164c9ca04441f95 = TVPGetImportFuncPtr(funcname);
+	}
+	typedef bool (STDCALL * __functype)(void *, tjs_uint , tjs_uint , tjs_uint , tjs_uint , const void *, tjs_int , tjs_uint32);
+	return ((__functype)(TVPImportFuncPtr4ba2b269d6d8b035a164c9ca04441f95))(texture, x, y, width, height, pixels, pitch, pixelFormat);
+}
+inline void TVPGpuReleaseMesh2DTexture(void * texture)
+{
+	if(!TVPImportFuncPtrea638e269eebf9e1432ff37a443926a8)
+	{
+		static char funcname[] = "void ::TVPGpuReleaseMesh2DTexture(void *)";
+		TVPImportFuncPtrea638e269eebf9e1432ff37a443926a8 = TVPGetImportFuncPtr(funcname);
+	}
+	typedef void (STDCALL * __functype)(void *);
+	((__functype)(TVPImportFuncPtrea638e269eebf9e1432ff37a443926a8))(texture);
+}
+inline bool TVPGpuDrawMesh2D(const tTVPGpuMesh2DBatch * batch)
+{
+	if(!TVPImportFuncPtr05e8dc8a40d2fa9e0332c1d23fbd937f)
+	{
+		static char funcname[] = "bool ::TVPGpuDrawMesh2D(const tTVPGpuMesh2DBatch *)";
+		TVPImportFuncPtr05e8dc8a40d2fa9e0332c1d23fbd937f = TVPGetImportFuncPtr(funcname);
+	}
+	typedef bool (STDCALL * __functype)(const tTVPGpuMesh2DBatch *);
+	return ((__functype)(TVPImportFuncPtr05e8dc8a40d2fa9e0332c1d23fbd937f))(batch);
+}
+inline const void * TVPGpuGetHostApi()
+{
+	if(!TVPImportFuncPtr22530799e9865f3e4dbb2220c36ea9c8)
+	{
+		static char funcname[] = "const void * ::TVPGpuGetHostApi()";
+		TVPImportFuncPtr22530799e9865f3e4dbb2220c36ea9c8 = TVPGetImportFuncPtr(funcname);
+	}
+	typedef const void * (STDCALL * __functype)();
+	return ((__functype)(TVPImportFuncPtr22530799e9865f3e4dbb2220c36ea9c8))();
+}
 inline iTVPScanLineProvider * TVPSLPLoadImage(const ttstr & name , tjs_int bpp , tjs_uint32 key , tjs_uint w , tjs_uint h)
 {
 	if(!TVPImportFuncPtr9982ebedc12d343cb098e2a7b25bdef1)

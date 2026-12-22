@@ -21,7 +21,7 @@
 
 //---------------------------------------------------------------------------
 // DrawThreadPool 利用統計 (KRKRZ_DRAW_STATS で ON)
-// Switch 等で「メイン CPU だけ詰まって他コア空き」現象の分析用。
+// 家庭用機などで「メイン CPU だけ詰まって他コア空き」現象の分析用。
 // OFF ビルドでは全マクロが空展開され、atomic 操作も生成されない。
 //---------------------------------------------------------------------------
 #ifdef KRKRZ_DRAW_STATS
@@ -519,7 +519,7 @@ class DrawThreadPool {
 	tjs_int task_num;
 	tjs_int task_count;
 	// 旧実装は busy-spin + yield で全 worker 完了を待っていた (main CPU を 100% 占有)。
-	// Switch 実機計測で Spin が 30-40 ms/s を消費していたため、condition_variable に変更:
+	// 家庭用機の実機計測で Spin が 30-40 ms/s を消費していたため、condition_variable に変更:
 	// - 最後の worker が DecCount で counter==0 にしたとき notify
 	// - main は WaitForTask で fast-path (counter==0 即 return) → cv.wait
 	// 副作用は完了時の lock+notify 1 回 + main の wait 時の lock+wait のみで、

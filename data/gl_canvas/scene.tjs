@@ -246,16 +246,20 @@ class GLCanvasScene extends DemoScene
         if (typeof global.demolibPath == "String")
             Storages.addAutoPath(global.demolibPath + "../gl_canvas/image/");
 
-        if (typeof global.Window.OGLDrawDevice == "undefined") {
+        var ok = typeof global.Window.OGLDrawDevice != "undefined";
+        if (ok) {
+            lastTick = System.getTickCount();
+            dev = new GLCanvasDevice(this);
+            ok = enableGL(dev);     // drawDevice 差替 + ツリー透過
+            if (!ok) { invalidate dev; dev = void; }
+        }
+        if (!ok) {
             stage.font.height = 26;
             stage.drawText(40, 40, I18n.t("gl_canvas.noogl"), 0xd0a0a0, 255);
             stage.update();
             setInfo(I18n.t("gl_canvas.noogl.info"));
             return;
         }
-        lastTick = System.getTickCount();
-        dev = new GLCanvasDevice(this);
-        enableGL(dev);          // drawDevice 差替 + ツリー透過
         drawHud();
         setInfo(I18n.t("gl_canvas.info"));
     }

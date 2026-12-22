@@ -1,0 +1,17 @@
+{
+  "format": "pocket-host/2",
+  "id": "krkrz",
+  "platform": "krkrz",
+  "form": "embedded",
+  "cadences": [60],
+  "display": {
+    "logicalViewports": [[3840, 2160]],
+    "presentations": ["native"],
+    "rasterDensity": 1,
+    "animation": "composited"
+  },
+  "panel": {
+    "primary": [3840, 2160]
+  },
+  "capabilities": ["input.buttons", "text.glyphs.baked", "text.layout.native"]
+}

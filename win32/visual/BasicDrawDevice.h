@@ -4,6 +4,7 @@
 
 #include "DrawDevice.h"
 #include "VideoPresenter.h"   // iTVPVideoPresenterHost / iTVPVideoPresenter
+#include "ScreenCover.h"      // iTVPScreenCoverDevice
 #ifdef KRKRZ_HAS_ELEMENTS
 #include "D3D11DialogRenderer.h"   // iTVPD3D11DialogHost
 #endif
@@ -20,6 +21,7 @@
 //!				(旧実装は Direct3D9 固定機能パイプライン。D3D11Migration.md 参照)
 //---------------------------------------------------------------------------
 class tTVPBasicDrawDevice : public tTVPDrawDevice, public iTVPVideoPresenterHost
+	, public iTVPScreenCoverDevice   // 静止画のスクリーンカバー
 #ifdef KRKRZ_HAS_ELEMENTS
 	, public iTVPD3D11DialogHost      // renderer→DrawDevice: D3D11 リソース借用
 	, public iTVPDialogRendererHost   // manager→DrawDevice: renderer 提供
@@ -45,6 +47,18 @@ class tTVPBasicDrawDevice : public tTVPDrawDevice, public iTVPVideoPresenterHost
 	ID3D11Buffer*			VertexBuffer;		//!< 4 頂点 (TRIANGLESTRIP)、DYNAMIC
 	ID3D11SamplerState*		SamplerLinear;
 	ID3D11SamplerState*		SamplerPoint;
+
+	//-- スクリーンカバー (Window.screenCover)。1x1 の色テクスチャを α 合成で全面に描く
+	ID3D11PixelShader*			CoverPixelShader;	//!< α をそのまま出す PS
+	ID3D11BlendState*			CoverBlendState;	//!< SRC_ALPHA / INV_SRC_ALPHA
+	ID3D11Texture2D*			CoverTexture;		//!< 1x1 DYNAMIC (B8G8R8A8)
+	ID3D11ShaderResourceView*	CoverSRV;
+	//-- 静止画のスクリーンカバー (Window.snapshotScreenCover)。バックバッファの写し
+	ID3D11Texture2D*			CoverSnapTexture;
+	ID3D11ShaderResourceView*	CoverSnapSRV;
+	ID3D11BlendState*			CoverSnapBlendState;	//!< BLEND_FACTOR (= 不透明度) で合成
+	void ReleaseCoverSnapshot();
+	void DrawScreenCoverSnapshot( tjs_uint8 alpha );
 
 	//-- 合成フレームを受け取る動的テクスチャ
 	ID3D11Texture2D*			Texture;
@@ -125,6 +139,12 @@ private:
 	//-- 合成済みレイヤフレーム (TextureBuffer) をバックバッファ RTV へ描画する。
 	//   EndBitmapCompletion (レイヤ更新時) と Show() (動画 present 時) の双方から呼ぶ。
 	void DrawCompositedFrame();
+	//! スクリーンカバーをバックバッファ全面に重ねる (Elements の overlay の後に呼ぶ)
+	void DrawScreenCover();
+public:
+	//! iTVPScreenCoverDevice: 今の画面 (レイヤ + Elements の overlay) を描いて静止画として写す
+	bool CaptureScreenCoverSnapshot() override;
+private:
 	//-- 登録された overlay 動画 presenter をバックバッファ RTV の上へ重ねる (Show() から)。
 	//! 動画 presenter を描く。clear=true なら先にバックバッファを黒で塗る (動画が画面を覆う場合)。
 	//! false はゲーム画面を描いた上へ重ねる場合 (再生矩形が指定された動画)。

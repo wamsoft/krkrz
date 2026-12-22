@@ -6,11 +6,58 @@
 #include "OpenGLContext.h"
 #include "GLTexture.h"
 #include "DebugIntf.h"
+#include "tvpgl.h"
+#include <vector>
 #include <cstring>
+#include <utility>
+#ifdef KRKRZ_HAS_GLMESH2D
+#include "GLMesh2D.h"
+#include "elements/ElementsMeshSink.h"
+#endif
+
+#ifdef KRKRZ_HAS_GLMESH2D
+//---------------------------------------------------------------------------
+// 受け口 (tTVPElementsMeshSink) と、そのテクスチャを GLMesh2D で持つ部分
+//---------------------------------------------------------------------------
+class tTVPGLElementsSink : public iTVPElementsMeshTextures
+{
+public:
+	tTVPGLElementsSink() : Sink(this, true) {}
+	void* Create(uint32_t w, uint32_t h) override
+	{
+		return tTVPGLMesh2DRenderer::Get().CreateTexture(w, h, 0);
+	}
+	void Update(void* tex, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
+	            const uint32_t* pixels, int pitch) override
+	{
+		tTVPGLMesh2DRenderer::Get().UpdateTexture(tex, x, y, w, h, pixels, pitch, TVP_MESH2D_PIXEL_BGRA);
+	}
+	void Release(void* tex) override { tTVPGLMesh2DRenderer::Get().ReleaseTexture(tex); }
+	tTVPElementsMeshSink Sink;
+};
+#else
+class tTVPGLElementsSink {};
+#endif
 
 // overlay テクスチャの転送経路も本画面と同じ基準で選ぶ (GLTexture::UsePBOForUpload)。
 // overlay の部分再描画は矩形が小さいので、 ほぼ常に直接転送側になる。
 #define TVPDialogTexUsePBO(bytes) GLTexture::UsePBOForUpload(bytes)
+
+// staging の画素は BGRA の並び。 BGRA のテクスチャも読み出し時の入れ替え (swizzle) も
+// 無い GL (WebGL2 など) では GLTexture が素の RGBA になるので、 本画面
+// (TextureIntf.cpp) と同じく赤と青を入れ替えてから送る
+static bool TVPDialogTexNeedsRBSwap() { return !GLTexture::SupportBGRA(); }
+
+static void TVPDialogTexUploadSwapped(GLTexture* tex, int x, int y, int w, int h,
+                                      const std::uint32_t* src, int srcPitchPixels)
+{
+	std::vector<std::uint32_t> tmp(static_cast<std::size_t>(w) * h);
+	for (int row = 0; row < h; ++row) {
+		TVPRedBlueSwapCopy(reinterpret_cast<tjs_uint32*>(tmp.data() + static_cast<std::size_t>(row) * w),
+		                   reinterpret_cast<const tjs_uint32*>(src + static_cast<std::size_t>(row) * srcPitchPixels), w);
+	}
+	tex->UpdateTextureDirect(x, y, w, h, tmp.data(), w * 4);
+}
 
 //---------------------------------------------------------------------------
 tTVPOGLDialogRenderer::tTVPOGLDialogRenderer(iTVPGLDialogHost * host)
@@ -23,6 +70,10 @@ tTVPOGLDialogRenderer::~tTVPOGLDialogRenderer()
 {
 	for (auto& kv : _layers) DestroyLayer(kv.second);
 	_layers.clear();
+	if (_sink) {
+		// アトラスのテクスチャは GLMesh2D が描画のときに消す (context が無くても安全)
+		_sink.reset();
+	}
 }
 
 //---------------------------------------------------------------------------
@@ -43,6 +94,16 @@ void tTVPOGLDialogRenderer::DestroyLayer(Layer& layer)
 		}
 		layer.texture = nullptr;
 	}
+#ifdef KRKRZ_HAS_GLMESH2D
+	if (layer.fbo) {
+		iTVPGLContext * ctx = _host ? _host->DialogHost_GetGLContext() : nullptr;
+		if (ctx) {
+			ctx->MakeCurrent();
+			glDeleteFramebuffers(1, &layer.fbo);
+		}
+		layer.fbo = 0;
+	}
+#endif
 	layer.staging.clear();
 	layer.staging.shrink_to_fit();
 	layer.w = 0;
@@ -81,8 +142,8 @@ std::uint32_t * tTVPOGLDialogRenderer::AcquireBuffer(const void* layer, int w, i
 
 	Layer& L = _layers[layer];
 
-	if (L.w != w || L.h != h) {
-		// サイズ変更: 旧テクスチャを破棄して再確保する
+	if (L.w != w || L.h != h || L.fbo) {
+		// サイズ変更 / 命令の経路から戻った: 旧テクスチャを破棄して再確保する
 		DestroyLayer(L);
 	}
 	if (L.staging.empty()) {
@@ -120,7 +181,9 @@ void tTVPOGLDialogRenderer::ReleaseBuffer(const void* layer)
 	const std::uint32_t * src = L.staging.data();
 	const int w = L.w;
 	const int h = L.h;
-	if (TVPDialogTexUsePBO((std::size_t)w * h * 4)) {
+	if (TVPDialogTexNeedsRBSwap()) {
+		TVPDialogTexUploadSwapped(L.texture, 0, 0, w, h, src, w);
+	} else if (TVPDialogTexUsePBO((std::size_t)w * h * 4)) {
 		L.texture->UpdateTexture(0, 0, w, h, [src, w, h](char * dest, int pitch) {
 			const int row_bytes = w * 4;
 			if (pitch == row_bytes) {
@@ -165,7 +228,10 @@ void tTVPOGLDialogRenderer::ReleaseBufferRect(const void* layer, int x, int y, i
 	// staging の部分矩形 → GLTexture へ (どちらの経路も部分矩形対応)
 	const std::uint32_t * src = L.staging.data();
 	const int lw = L.w;
-	if (TVPDialogTexUsePBO((std::size_t)w * h * 4)) {
+	if (TVPDialogTexNeedsRBSwap()) {
+		TVPDialogTexUploadSwapped(L.texture, x, y, w, h,
+			src + static_cast<std::size_t>(y) * lw + x, lw);
+	} else if (TVPDialogTexUsePBO((std::size_t)w * h * 4)) {
 		L.texture->UpdateTexture(x, y, w, h, [src, lw, x, y, w, h](char * dest, int pitch) {
 			const int row_bytes = w * 4;
 			const char * sp = reinterpret_cast<const char *>(
@@ -194,6 +260,7 @@ void tTVPOGLDialogRenderer::PresentOverlay(const void* layer, int x, int y, int 
 	iTVPGLContext * ctx = _host->DialogHost_GetGLContext();
 	GLTextureDrawer * drawer = _host->DialogHost_GetTextureDrawer();
 	if (!ctx || !drawer) return;
+	const bool bottomUp = it->second.fbo != 0;   // 命令の経路で FBO に描いた絵
 
 	int sw = 0, sh = 0;
 	ctx->GetSurfaceSize(&sw, &sh);
@@ -205,8 +272,9 @@ void tTVPOGLDialogRenderer::PresentOverlay(const void* layer, int x, int y, int 
 	const float h2 = sh * 0.5f;
 	const float left   = (static_cast<float>(x)         - w2) / w2;
 	const float right  = (static_cast<float>(x + w)     - w2) / w2;
-	const float top    = (static_cast<float>(y)         - h2) / h2;
-	const float bottom = (static_cast<float>(y + h)     - h2) / h2;
+	float top          = (static_cast<float>(y)         - h2) / h2;
+	float bottom       = (static_cast<float>(y + h)     - h2) / h2;
+	if (bottomUp) std::swap(top, bottom);   // 行が下から上の絵は上下を返して貼る
 
 	float position[8];
 	position[0] = left;  position[1] = -bottom; // left top  (NDC で top = -bottom)
@@ -214,10 +282,10 @@ void tTVPOGLDialogRenderer::PresentOverlay(const void* layer, int x, int y, int 
 	position[4] = right; position[5] = -bottom; // right top
 	position[6] = right; position[7] = -top;    // right bottom
 
-	// **premultiplied-alpha 合成**で描画する。 Elements の canvas は ThorVG の
-	// Sw raster が `ColorSpace::ARGB8888` (= alpha-premultiplied) で出力した
-	// もの (メモリ上 BGRA byte order。 GLTexture の BGRA_EXT / swizzle 経路で
-	// krkrz 本体と同じ色順で取り扱われる)。 straight-alpha で合成すると
+	// **premultiplied-alpha 合成**で描画する。 Elements の canvas は
+	// ARGB8888 (= alpha-premultiplied、 メモリ上 BGRA byte order) で出力する
+	// (GLTexture の BGRA_EXT / swizzle 経路、 どちらも無ければ転送時の入れ替えで
+	// krkrz 本体と同じ色順になる)。 straight-alpha で合成すると
 	// アルファが二重に掛かり、 文字のアンチエイリアスや半透明の下地が
 	// 薄く出る (白い文字が authored の 4 割ほどの濃さになる)。
 	drawer->DrawTexture(texture, sw, sh, position,
@@ -232,4 +300,120 @@ void tTVPOGLDialogRenderer::ReleaseLayer(const void* layer)
 	if (it == _layers.end()) return;
 	DestroyLayer(it->second);
 	_layers.erase(it);
+}
+
+//---------------------------------------------------------------------------
+// 命令の経路
+//---------------------------------------------------------------------------
+cycfi::elements::render_sink* tTVPOGLDialogRenderer::BeginLayerSink(const void* layer, int w, int h, bool& fresh)
+{
+	fresh = false;
+#ifdef KRKRZ_HAS_GLMESH2D
+	if (!_host || !layer || w <= 0 || h <= 0) return nullptr;
+	iTVPGLContext * ctx = _host->DialogHost_GetGLContext();
+	if (!ctx) return nullptr;
+	ctx->MakeCurrent();
+
+	Layer& L = _layers[layer];
+	if (L.w != w || L.h != h || !L.fbo) {
+		// 大きさが変わった / 画素の経路から切り替えた: 描画先を作り直す
+		DestroyLayer(L);
+		L.texture = new GLTexture(static_cast<GLuint>(w), static_cast<GLuint>(h));
+		if (!GLTexture::SupportBGRAFormat() && GLTexture::SupportBGRA()) {
+			// GLTexture は BGRA の画素を送る前提で、 読み出し時に赤と青を入れ替える
+			// (swizzle) 設定を付けている。 ここへは GPU が RGBA のまま描くので外す
+			glBindTexture(GL_TEXTURE_2D, L.texture->id());
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_RED);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_BLUE);
+			glBindTexture(GL_TEXTURE_2D, 0);
+		}
+		GLint prev = 0;
+		glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev);
+		glGenFramebuffers(1, &L.fbo);
+		glBindFramebuffer(GL_FRAMEBUFFER, L.fbo);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, L.texture->id(), 0);
+		const GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prev);
+		if (st != GL_FRAMEBUFFER_COMPLETE) {
+			TVPAddImportantLog(TJS_W("OGLDialogRenderer: cannot render into the overlay texture; drawing dialogs on the CPU"));
+			DestroyLayer(L);
+			_layers.erase(layer);
+			return nullptr;
+		}
+		L.w = w; L.h = h;
+		fresh = true;
+	}
+	if (!_sink) {
+		_sink = std::make_unique<tTVPGLElementsSink>();
+		TVPAddLog(TJS_W("Elements: drawing dialogs with OpenGL ES (-elementsgpu=no to disable)"));
+	}
+	_sinkLayer = layer;
+	_sink->Sink.BeginLayer(w, h);
+	return &_sink->Sink;
+#else
+	(void)layer; (void)w; (void)h;
+	return nullptr;
+#endif
+}
+
+void tTVPOGLDialogRenderer::EndLayerSink(const void* layer)
+{
+#ifdef KRKRZ_HAS_GLMESH2D
+	if (!_sink || layer != _sinkLayer) return;
+	_sinkLayer = nullptr;
+	tTVPElementsMeshSink& S = _sink->Sink;
+	S.Finish();
+	auto it = _layers.find(layer);
+	if (it == _layers.end() || !it->second.fbo) return;
+	const auto* clearRect = S.ClearRect();
+	if (!S.HasItems() && !S.ClearAll() && !clearRect) return;
+	iTVPGLContext * ctx = _host ? _host->DialogHost_GetGLContext() : nullptr;
+	if (!ctx) return;
+	ctx->MakeCurrent();
+	const Layer& L = it->second;
+
+	// 呼ぶ側 (DrawDevice) の GL の状態を覚えておいて戻す
+	GLint prevFbo = 0, prevViewport[4] = {}, prevScissorBox[4] = {};
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+	glGetIntegerv(GL_VIEWPORT, prevViewport);
+	glGetIntegerv(GL_SCISSOR_BOX, prevScissorBox);
+	const GLboolean prevScissor = glIsEnabled(GL_SCISSOR_TEST);
+	const GLboolean prevBlend = glIsEnabled(GL_BLEND);
+	GLint prevProgram = 0;
+	glGetIntegerv(GL_CURRENT_PROGRAM, &prevProgram);
+	GLfloat prevClear[4] = {};
+	glGetFloatv(GL_COLOR_CLEAR_VALUE, prevClear);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, L.fbo);
+	glViewport(0, 0, L.w, L.h);
+	if (S.ClearAll()) {
+		glDisable(GL_SCISSOR_TEST);
+		glClearColor(0, 0, 0, 0);
+		glClear(GL_COLOR_BUFFER_BIT);
+	} else if (clearRect) {
+		glEnable(GL_SCISSOR_TEST);
+		glScissor(clearRect->x0, L.h - clearRect->y1,
+		          clearRect->x1 - clearRect->x0, clearRect->y1 - clearRect->y0);
+		glClearColor(0, 0, 0, 0);
+		glClear(GL_COLOR_BUFFER_BIT);
+	}
+	if (S.HasItems()) {
+		tTVPGLMesh2DTarget tg;
+		tg.width = (uint32_t)L.w;
+		tg.height = (uint32_t)L.h;
+		tTVPGpuMesh2DBatch b;
+		S.GetBatch(b);
+		tTVPGLMesh2DRenderer::Get().Draw(tg, b);
+	}
+
+	glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+	glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+	glScissor(prevScissorBox[0], prevScissorBox[1], prevScissorBox[2], prevScissorBox[3]);
+	if (prevScissor) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
+	if (prevBlend) glEnable(GL_BLEND); else glDisable(GL_BLEND);
+	glUseProgram((GLuint)prevProgram);
+	glClearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3]);
+#else
+	(void)layer;
+#endif
 }

@@ -72,7 +72,7 @@ var r2 = win.getNormalRect();  // 同じ %[ x:100, y:100, w:640, h:480 ]
 | TJS 公開 | `common/visual/WindowIntf.cpp` |
 | `tTJSNI_Window` (委譲) | `win32/visual/WindowImpl.{h,cpp}` / `generic/visual/WindowImpl.{h,cpp}` |
 | WINVER の実体 | `win32/environ/TVPWindow.{h,cpp}` (`tTVPWindow`) |
-| SDL / generic の実体 | `generic/environ/WindowForm.h` (`TTVPWindowForm`、スタブ) |
+| SDL3 の実体 | `sdl3/environ/form.cpp` (`SDL3WindowForm`)。基底の `generic/environ/WindowForm.h` (`TTVPWindowForm`) はスタブ |
 
 ### WINVER
 
@@ -147,7 +147,7 @@ PROBE getDisplayMonitors(0,0,50,50) intersect=0,0 50x50
 ## 5. 拡張イベント (registerExEvent)
 
 `Window.registerExEvent()` を呼ぶと、ウィンドウ枠の操作に伴うイベントが飛ぶようになる。
-**呼ぶまでは飛ばない** (windowEx と同じ)。SDL / CS 版は何も起きない。
+**呼ぶまでは飛ばない** (windowEx と同じ)。SDL3 で飛ぶものは下の表のとおり。家庭用機では何も起きない。
 
 | イベント | いつ | 引数 |
 |---|---|---|

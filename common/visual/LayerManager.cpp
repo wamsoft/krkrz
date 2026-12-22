@@ -587,6 +587,13 @@ void tTVPLayerManager::ForceMouseRecheck()
 	PrimaryMouseMove(LastMouseMoveX, LastMouseMoveY, 0);
 }
 //---------------------------------------------------------------------------
+void tTVPLayerManager::UpdateMouseCursorAt(tjs_int x, tjs_int y)
+{
+	if(InNotifyingHintOrCursorChange) return;
+	tTJSNI_BaseLayer *l = CaptureOwner ? CaptureOwner : GetMostFrontChildAt(x, y);
+	SetMouseCursor(l ? l->GetLayerActiveCursor() : 0);
+}
+//---------------------------------------------------------------------------
 void tTVPLayerManager::MouseOutOfWindow()
 {
 	// notifys that the mouse cursor goes outside of the window.

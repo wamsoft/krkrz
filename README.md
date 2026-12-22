@@ -10,7 +10,7 @@ TJS2 スクリプトエンジン + ノベルゲームランタイム「吉里吉
 - 描画は **OpenGL ES** ベースの機構 (Canvas / Texture / Shader / Offscreen) を持ち、
   Windows ネイティブビルドは既定で **Direct3D 11** 経路です (D3D9 は撤去済み)
 - 外部ライブラリは極力そのまま参照する構成で、依存解決に **vcpkg** を使います
-  (SDL3 は最新版を追うため `FetchContent` で取得します)
+  (SDL3 は決まったリリース版を `FetchContent` で取得します)
 
 使い方・クラスリファレンス・ガイドは [公開サイト](https://wamsoft.github.io/krkrz_dev/) にあります。
 
@@ -20,12 +20,13 @@ TJS2 スクリプトエンジン + ノベルゲームランタイム「吉里吉
 (KAG3 等)・統合ビルドは、アンブレラリポジトリ **`krkrz_dev`** が submodule として
 束ねています。プラグイン込みで一式ビルドしたい場合はそちらを使ってください。
 
-ブラウザ (Emscripten/wasm)・Android・iOS・Linux 配布パッケージのビルドは、このリポジトリを
+ブラウザ (Emscripten/wasm)・Android・iOS・Linux / Windows の配布パッケージのビルドは、このリポジトリを
 エンジンのソースとして参照する「外枠」リポジトリ
 ([krkrz_web](https://github.com/wamsoft/krkrz_web) /
 [krkrz_android](https://github.com/wamsoft/krkrz_android) /
 [krkrz_ios](https://github.com/wamsoft/krkrz_ios) /
-[krkrz_linux](https://github.com/wamsoft/krkrz_linux)) 側にあります。
+[krkrz_linux](https://github.com/wamsoft/krkrz_linux) /
+[krkrz_windows](https://github.com/wamsoft/krkrz_windows)) 側にあります。
 
 ## ビルドバリアント
 
@@ -80,7 +81,8 @@ Debian 11 / glibc 2.31 ベース) です。互換性の考え方・使い方・�
 
 ### macOS
 
-整備中。
+`x64-osx` / `arm64-osx` プリセットでビルドします。OpenGL ES は ANGLE (vcpkg) をアプリに同梱して使います。
+配布用のパッケージは整備中です。
 
 ### vcpkg
 
@@ -122,7 +124,7 @@ git submodule update --init
 | `x64-windows` / `x86-windows` / `arm64-windows` | SDL | **SDL3 ビルド** (名前に `-win` が付かない方) |
 | `x64-windows-win` / `x86-windows-win` / `arm64-windows-win` | WIN | **Windows ネイティブ (WINVER)** |
 | `x64-linux` / `arm64-linux` | SDL | Linux |
-| `x64-osx` / `arm64-osx` | SDL | macOS |
+| `x64-osx` / `arm64-osx` | SDL | macOS (作るアーキテクチャをプリセットで指定するので、Intel / Apple Silicon どちらの Mac でも両方作れる) |
 | `x64-android` / `arm64-android` | SDL | Android |
 
 > 名前が紛らわしいので注意: `x64-windows` は **SDL ビルド**、
@@ -167,16 +169,19 @@ INSTALL_PREFIX=install make install
 | `KRKRZ_USE_ELEMENTS` | ON | Elements ダイアログ UI (SDL/WIN)。OFF で `ElementsDialog` クラスごと消える |
 | `KRKRZ_USE_GLYPHWARE` | ON | 統一フォントエンジン glyphware |
 | `KRKRZ_USE_MOVIE` | ON | 動画再生 (external/movie-player) |
-| `KRKRZ_REPL` | デスクトップ ON | 対話型 TJS REPL (`-repl` / `-replfile`) |
+| `KRKRZ_REPL` | デスクトップ ON | 対話型 TJS REPL (`-repl`)。`-replfile` は `KRKRZ_REPL_FILE` (既定は `KRKRZ_REPL` と同じ) |
 | `KRKRZ_REPL_WEB` | `KRKRZ_REPL` に追従 | ブラウザ REPL / WebServer クラス (`-replweb`) |
-| `KRKRZ_USERCONF_WEB` | デスクトップ ON | エンジン設定 (`-userconf`) の画面をブラウザで開く (appserve。MASTER でも入る。[UserConfig.md](doc/UserConfig.md)) |
+| `KRKRZ_USERCONF` | デスクトップ ON | エンジン設定 (`-userconf`) とバージョン情報 (`-about`) の画面を本体の窓に出す (PocketJS。MASTER でも入る。PocketJS の SDK は bun と cargo があれば作り、無ければ作成済みを取る)。OFF か `external/kzpocket` が無いときは、`-userconf` は無し、`-about` は簡易版。[UserConfig.md](doc/UserConfig.md) |
 | `KRKRZ_ENABLE_DAP` | ON | VSCode デバッグアダプタ (DAP) サーバ |
 | `KRKRZ_BUILD_TESTS` | ON | パリティテスト (画像 / サウンド SIMD) のビルド |
 | `KRKRZ_DRAW_STATS` | OFF | DrawThreadPool 利用率の計測 ([DrawStats.md](doc/DrawStats.md)) |
 | `KRKRZ_RESOURCE_DIR` | `resource/` | 埋め込みリソースフォルダ (タイトルごとに差し替え可) |
 | `KRKRZ_WIN_ICON` | 吉里吉里の既定アイコン | Windows (SDL 版): exe へ埋め込むアイコン (`.ico` の絶対パス) |
 | `KRKRZ_VERSION_BUILD` | `0` | バージョン 4 桁目 ([Versioning.md](doc/Versioning.md)) |
-| `MASTER` | OFF | ログレベルを WARNING 固定にする (INFO を出さない) |
+| `MASTER` | OFF | 量産ビルド。ログレベルを WARNING にし (INFO を出さない)、REPL 一式と統計・計測機能を外す |
+| `KRKRZ_ELEMENTS_THORVG` | OFF | Elements に ThorVG をリンクする (切り戻し用。[ElementsVectorRendering.md](doc/ElementsVectorRendering.md)) |
+| `KRKRZ_EMBED_BUNDLED_FONTS` | OFF | 日本語と絵文字のフォントも exe に埋め込む (約 +6.5MB) |
+| `KRKRZ_USE_A11Y` | Web 以外 ON | 読み上げ (スクリーンリーダー) 対応 |
 
 `MASTER` 未定義時の起動時ログレベルは Release=INFO / Debug=DEBUG で、起動オプション
 `-loglevel=ERROR,WARNING,INFO,DEBUG,VERBOSE` で変更できます。詳細は
@@ -198,8 +203,13 @@ make run                 # data/ を引数に起動
 DATAPATH=path/to/game make run
 ```
 
+ビルドしたプラグインは、インストールと同じく exe の隣の `plugin64/` (Windows 64bit。ほかは
+`plugin/`) に出力されるので、ビルドツリーの exe からそのまま読めます。本体はデータフォルダ →
+exe のフォルダ → `plugin64/` の順に探すため、exe の隣に同じ名前の DLL を置くとそちらが先に
+読まれる点に注意してください。
+
 `data/` にはエンジン機能を確認するための**コアデモ**が入っています。
-`data/gallery` はメニュー + 21 デモを 1 プロセスで切り替えるギャラリーで、
+`data/gallery` はメニュー + 23 デモを 1 プロセスで切り替えるギャラリーで、
 `data/` 直下を指定するとプラグイン横断デモも含むランチャが起動します。
 
 各デモは `-demotest` を付けるとヘッドレスで数十フレーム動かして
@@ -413,9 +423,9 @@ krkrz64.exe data -replweb=8899      # ブラウザ REPL (HTTP + SSE)
 ## 自動生成ファイル
 
 いくつかのファイルはコミット済みですが**自動生成物**です。直接編集せず、生成元を
-編集して再生成してください。生成には **python** と、一部で **perl** が必要です。
+編集して再生成してください。生成には **python** (標準ライブラリのみ) が必要で、**perl は不要**です。
 
-### bison 経路 (perl + bison)
+### bison 経路 (python + bison)
 
 `common/tjs2/syntax/compile.bat` で生成:
 
@@ -424,19 +434,21 @@ krkrz64.exe data -replweb=8899      # ブラウザ REPL (HTTP + SSE)
 | `tjs.tab.cpp` / `tjs.tab.hpp` | `tjs.y` |
 | `tjsdate.tab.cpp` / `tjsdate.tab.hpp` | `tjsdate.y` |
 | `tjspp.tab.cpp` / `tjspp.tab.hpp` | `tjspp.y` |
-| `tjsDateWordMap.cc` | `gen_wordtable.bat` |
+| `tjsDateWordMap.cc` | `dp_wordtable.txt` (`gen_wordtable.bat` = `python create_word_map.py`) |
 
-bison には `libiconv2.dll` / `libintl3.dll` / `regex2.dll` が必要です。
+bison の出力の後処理 (`cr.py` / `postbison.py` / `wrap_tjs_ns.py`) は Python です
+(旧 Perl 版と出力はバイト単位で一致)。bison には `libiconv2.dll` / `libintl3.dll` / `regex2.dll` が必要です。
 
 - http://gnuwin32.sourceforge.net/packages/bison.htm
 - http://gnuwin32.sourceforge.net/packages/libintl.htm
 - http://gnuwin32.sourceforge.net/packages/libiconv.htm
 - http://gnuwin32.sourceforge.net/packages/regex.htm
 
-### tvpgl (perl)
+### tvpgl (生成物ではない)
 
-`common/visual/glgen/gengl.bat` で `tvpgl.c` / `tvpgl.h` を `maketab.c` / `tvpps.c`
-から生成します。
+`common/visual/tvpgl.c` / `tvpgl.h` は以前 `glgen/gengl.pl` (Perl) の生成物でしたが、
+C 版の関数群が `gl/blend_function.cpp` 等へ移ってからは手で保守しています。生成器は
+2026-10-27 に撤去しました。直接編集してください。
 
 ### tp_stub (python のみ)
 
@@ -486,6 +498,7 @@ CSV の言語列は ja / en / chs / cht。**cht (繁体字) 未記入の行は c
 | [Viewport.md](doc/Viewport.md) | ゲーム画面の表示画角制御 |
 | [DrawStats.md](doc/DrawStats.md) | DrawThreadPool 利用率の計測 |
 | [OpaqueExcludeNotPropagating.md](doc/OpaqueExcludeNotPropagating.md) | 不透明領域除外が伝播しない件 |
+| [RemoteDisplay.md](doc/RemoteDisplay.md) | ブラウザ表示 (デスクトップ版の画面・音声・入力をブラウザへ出す形態) の設計メモ。検討段階 |
 
 ### UI / 入力
 

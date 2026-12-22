@@ -11,6 +11,9 @@
 #include "DebugIntf.h"
 #include "LogIntf.h"
 #include "ScriptMgnIntf.h"   // TVPScriptExceptionShownCount
+#ifdef KRKRZ_HAS_ELEMENTS
+#include "SDLGpuDialogRenderer.h"   // Elements を GPU で描く (命令の経路)
+#endif
 #include <vector>
 
 //---------------------------------------------------------------------------
@@ -18,6 +21,9 @@ tTVPSDLGpuDrawDevice::tTVPSDLGpuDrawDevice( iTJSDispatch2* tjs_obj )
 	: inherited( tjs_obj ), SelfObj( tjs_obj )
 {
 	if( SelfObj ) SelfObj->AddRef();
+#ifdef KRKRZ_HAS_ELEMENTS
+	ReplaceDialogRenderer( new tTVPSDLGpuDialogRenderer( this ) );
+#endif
 }
 
 tTVPSDLGpuDrawDevice::~tTVPSDLGpuDrawDevice()
@@ -270,7 +276,7 @@ void TJS_INTF_METHOD tTVPSDLGpuDrawDevice::Show()
 	if( CanvasInstance && mRenderer && NIWindow && TVPGpu::Device::GetIfCreated() && !IsVideoCoveringScreen() ) {
 		// Canvas の座標系はレイヤー (プライマリレイヤー) と同じ。画面へはレイヤー画像と
 		// 同じ矩形 (RenderContent の dst) へ拡縮して出す。ウィンドウの内側サイズとは
-		// 限らない (PS5 は内側が 1920x1080 固定で、レイヤーが 1280x720 のことがある)
+		// 限らない (一部の家庭用機は内側が 1920x1080 固定で、レイヤーが 1280x720 のことがある)
 		tjs_int sw = 0, sh = 0;
 		GetSrcSize( sw, sh );
 		if( sw <= 0 || sh <= 0 ) {

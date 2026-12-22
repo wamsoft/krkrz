@@ -41,6 +41,10 @@ struct tTVPImageLoadCommand {
 	tTVPTmpBitmapImage*		dest_;
 	tjs_string				result_;
 	bool					prefetch_only_; // owner/bmp 不要、cache に push するだけ
+	// file:// 以外のストレージ (プラグインのメディア) をメインスレッドで読み込んだ
+	// 中身 (tTVPMemoryStream)。ワーカーはストレージを開かずにこれをデコードする。
+	// file:// のときは NULL で、ワーカーが path_ を開く
+	iTJSBinaryStream*		stream_;
 	tTVPImageLoadCommand();
 	~tTVPImageLoadCommand();
 };
@@ -76,12 +80,14 @@ class tTVPAsyncImageLoader : public tTVPThread
 	std::queue<tTVPImageLoadCommand*> CommandQueue;
 	/** 読込み完了画像キュー (owner-bound = Bitmap.loadAsync 経路のみ使用) */
 	std::queue<tTVPImageLoadCommand*> LoadedQueue;
+	/** デコード済みの prefetch (メインスレッドで cache へ積む待ち)。ImageQueueCS で保護 */
+	std::queue<tTVPImageLoadCommand*> PrefetchDoneQueue;
 
 	/** 進行中 prefetch + loadAsync を path で索引するテーブル。
 	 *  worker が pop した瞬間からも検索可能にしておくため、
 	 *  CommandQueue から pop されても削除しない。完了 (cache push) 時に削除。
 	 */
-	// キー: main 挿入 ⇄ worker(FinalizePrefetchOnWorker) 削除の越境。RefCount を
+	// キー: main 挿入 ⇄ main(FinalizePrefetch) 削除の越境。RefCount を
 	// 持たない tjs_string をキーにして二重解放を防ぐ (doc/TtstrDataRetention.md H3)。
 	std::map<tjs_string, std::shared_ptr<tTVPImagePrefetchInFlight>> InFlightTable;
 
@@ -128,10 +134,12 @@ private:
 #endif
 
 	/**
-	 * Prefetch 完了直後に worker スレッドから呼ぶ。
-	 * cache に push 済みの状態にしてから InFlight エントリを done 化して signal する。
+	 * デコード済みの prefetch を cache へ積み、InFlight エントリを done 化して signal する。
+	 * **メインスレッド専用**。tTVPBaseBitmap の生成・複写・破棄は既定フォント (tTVPFont::Face
+	 * の ttstr) の参照カウントを非 atomic に増減するため、ワーカースレッドで行うと
+	 * メインスレッドと競合して文字列が壊れる (TJS のメンバ名が化ける等)
 	 */
-	void FinalizePrefetchOnWorker( tTVPImageLoadCommand* cmd );
+	void FinalizePrefetch( tTVPImageLoadCommand* cmd );
 
 public:
 	tTVPAsyncImageLoader();
@@ -141,6 +149,13 @@ public:
 	 読込みスレッドの終了を要求する(終了は待たない)
 	 */
 	void ExitRequest();
+
+	/**
+	 読込みスレッドを止めて終了を待つ (オブジェクトは破棄しない)。
+	 終了処理でフォント系やスクリプトエンジンを後片付けする前に呼ぶ。
+	 何度呼んでもよい。
+	 */
+	void StopLoading();
 
 	/**
 	 * 読込み要求 (Bitmap.loadAsync 経路)
@@ -168,6 +183,12 @@ public:
 	 * worker が掴み中のものは止められない (= 完走させる) 。
 	 */
 	void FlushPrefetchQueue();
+
+	/**
+	 * デコード済みで cache 積み待ちの prefetch を処理する (メインスレッド専用)。
+	 * 処理した件数を返す
+	 */
+	tjs_int ProcessPrefetchDone();
 
 	/**
 	 * 進行中の prefetch / loadAsync エントリが 1 つでもあれば true。

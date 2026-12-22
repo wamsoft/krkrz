@@ -17,6 +17,8 @@
 #include "tjsNative.h"
 #include "ComplexRect.h"
 #include "GpuDevice.h"
+#include "GpuMesh2D.h"         // kzgpu (ShaderProgram / DrawTarget)
+#include "CanvasText.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -224,8 +226,7 @@ protected:
 // ShaderProgram
 //---------------------------------------------------------------------------
 class tTJSNI_GpuShaderProgram : public tTJSNativeInstance {
-	std::unique_ptr<TVPGpu::Program> Prog;
-	std::vector<uint8_t> Block[2];         // stage ごとの uniform ブロック (std140)
+	std::unique_ptr<TVPGpu::ShaderProgram> Shader;   // kzgpu: プログラム + stage ごとの uniform ブロック (std140)
 	// プロパティで与えられたテクスチャ (フラグメントのスロット順) と頂点属性
 	std::vector<tTJSVariant> SamplerValues;
 	struct AttributeValue { std::string name; tTJSVariant value; };
@@ -236,15 +237,15 @@ public:
 	tjs_error TJS_INTF_METHOD Construct( tjs_int numparams, tTJSVariant** param, iTJSDispatch2* tjs_obj ) override;
 	void TJS_INTF_METHOD Invalidate() override;
 
-	TVPGpu::Program* GetProgram() const { return Prog.get(); }
-	const TVPGpu::ShaderReflection& Reflection() const { return Prog->Reflection(); }
-	const std::vector<uint8_t>& GetBlock( TVPGpu::ShaderStage s ) const { return Block[(int)s]; }
+	TVPGpu::Program* GetProgram() const { return Shader ? Shader->GetProgram() : nullptr; }
+	const TVPGpu::ShaderReflection& Reflection() const { return Shader->Reflection(); }
+	const std::vector<uint8_t>& GetBlock( TVPGpu::ShaderStage s ) const { return Shader->GetBlock( s ); }
 
 	//! TJS からのプロパティ代入。シェーダーに無い名前なら TJS_E_MEMBERNOTFOUND
 	tjs_error SetShaderParam( const ttstr& name, const tTJSVariant* param );
 	//! C++ から uniform に float を書く (無ければ false)
-	bool SetUniformFloats( const char* name, const float* v, tjs_uint count );
-	bool HasUniform( const char* name ) const;
+	bool SetUniformFloats( const char* name, const float* v, tjs_uint count ) { return Shader && Shader->SetUniformFloats( name, v, count ); }
+	bool HasUniform( const char* name ) const { return Shader && Shader->HasUniform( name ); }
 	//! プロパティで与えられたテクスチャ (無ければ nullptr)
 	iTVPGpuDrawable* GetSamplerValue( tjs_uint slot ) const;
 	const tTJSVariant* GetAttributeValue( const std::string& name ) const;
@@ -322,6 +323,8 @@ class tTJSNI_GpuCanvas : public tTJSNativeInstance {
 	tTJSVariant EffectShaderObject[3];   // 0=点処理 1=LUT 2=ブラー
 	tTJSNI_GpuShaderProgram* EffectShaderInstance[3] = { nullptr, nullptr, nullptr };
 	std::vector<std::unique_ptr<TVPGpu::Texture>> LutTextures;   // LUT 段ごとの 256x1 の表
+	// drawText の文字のテクスチャ (同じフォント・文字列・色なら使い回す。初回の drawText で作る)
+	std::unique_ptr<tTVPCanvasTextCache<tTJSNI_GpuTexture>> TextCache;
 	float EffectSeed = 0.0f;
 
 	tTJSVariant CreateShaderObject( const char* vs, const char* fs, bool opacityOne );
@@ -387,6 +390,7 @@ public:
 	void DrawTransition( const iTVPGpuDrawable* front, const iTVPGpuDrawable* back, tjs_real phase,
 		const iTVPGpuDrawable* rule, tjs_int vague );
 	void DrawTextureAtlas( const tTVPRect& rect, const iTVPGpuDrawable* texture, tTJSNI_GpuShaderProgram* shader );
+	void DrawText( const struct tTVPFont& font, tjs_int x, tjs_int y, const ttstr& text, tjs_uint32 color );
 	void DrawMesh( tTJSNI_GpuShaderProgram* shader, tjs_int primitiveType, tjs_int offset, tjs_int count,
 		const tTJSNI_GpuVertexBinder* index );
 	void Draw9Patch( tTJSNI_GpuTexture* tex, tjs_int width, tjs_int height, tTVPRect& margin, tTJSNI_GpuShaderProgram* shader );
@@ -398,6 +402,9 @@ public:
 	void EndMaskClip( const iTVPGpuDrawable* mask, float x, float y );
 	void BeginStencilClip( const iTVPGpuDrawable* mask, float x, float y, tjs_int threshold );
 	void EndStencilClip();
+	//! プラグイン向けの描画先 (kzgpu の DrawTarget) を今の描画先・行列・矩形クリップ・
+	//! ステンシルクリップから作る。描画先が無ければ false (GpuCanvasMesh2D.cpp)
+	bool BuildMesh2DTarget( TVPGpu::DrawTarget& target );
 
 	// prop
 	void SetClearColor( tjs_uint32 c ) { ClearColor = c; }
@@ -408,6 +415,7 @@ public:
 	tjs_uint GetWidth() const { return (tjs_uint)SurfaceWidth; }
 	tjs_uint GetHeight() const { return (tjs_uint)SurfaceHeight; }
 	//! 現在の描画先の大きさ
+	TVPGpu::Texture* GetCurrentTargetTexture() const { return CurrentTarget; }
 	tjs_int GetCanvasWidth() const { return CanvasWidth; }
 	tjs_int GetCanvasHeight() const { return CanvasHeight; }
 	void SetEnableClipRect( bool b ) { EnableClipRect = b; if( InDrawing ) ApplyScissor(); }
@@ -433,5 +441,11 @@ extern tTJSNativeClass* TVPCreateNativeClass_GpuShaderProgram();
 extern tTJSNativeClass* TVPCreateNativeClass_GpuVertexBuffer();
 extern tTJSNativeClass* TVPCreateNativeClass_GpuVertexBinder();
 extern tTJSNativeClass* TVPCreateNativeClass_GpuCanvas();
+
+//! いちばん内側で描画中の Canvas の描画先 (beginEffect などの捕捉中はその中間テクスチャ)。
+//! w / h は Canvas の描画サイズ (描画先の実体より小さいことがある)。描画中でなければ false
+bool TVPGpuGetDrawingCanvasTarget( TVPGpu::Texture** tex, tjs_uint* w, tjs_uint* h );
+//! いちばん内側で描画中の Canvas (無ければ nullptr)
+tTJSNI_GpuCanvas* TVPGpuGetDrawingCanvas();
 
 #endif

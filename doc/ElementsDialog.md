@@ -1,6 +1,13 @@
 # Elements ベース汎用ダイアログ機構
 
-吉里吉里Z 上で [Elements](https://github.com/wamsoft/elements) (ThorVG ベースの C++ GUI ライブラリ) を埋め込み、 JSON 定義のモーダル/非モーダルダイアログを動作させるための機構の現状記録。 設計の経緯ではなく、 実装済み構造の参照ドキュメント。
+吉里吉里Z 上で [Elements](https://github.com/wamsoft/elements) (C++ GUI ライブラリ) を埋め込み、 JSON 定義のモーダル/非モーダルダイアログを動作させるための機構の現状記録。 設計の経緯ではなく、 実装済み構造の参照ドキュメント。
+
+> **描画**: 図形と画像は elements の CPU ラスタ、 文字は本体の glyphware のグリフ画像で描く。
+> GPU モード (`GPUDrawDevice`) と OpenGL ES の描画デバイス (sdlogl / ogl) では、 描画命令のまま
+> ダイアログごとのテクスチャへ GPU で描く (`-elementsgpu=no` で CPU 版)。 D3D11 (WINVER の既定) と
+> SDL_Renderer の描画デバイスは CPU 版。 描き方の SSOT は [ElementsVectorRendering.md](ElementsVectorRendering.md)、
+> 経緯は [ElementsDialogHistory.md](ElementsDialogHistory.md) (ダイアログ機構) と
+> [ElementsRenderingHistory.md](ElementsRenderingHistory.md) (描画)。
 
 > **層構造とドキュメント地図** = umbrella の
 > [doc/topics/core/elements.md](https://github.com/wamsoft/krkrz_dev/blob/develop/doc/topics/core/elements.md)。
@@ -39,8 +46,8 @@ overlay-modal / navigator フロー / テキスト入力 (WM_CHAR / サロゲー
 
 ## DrawDevice との接続
 
-> **提示は premultiplied 合成**。 Elements の canvas は ThorVG の Sw raster が
-> `ColorSpace::ARGB8888` (= alpha-premultiplied) で出力するので、 各 renderer は
+> **提示は premultiplied 合成**。 Elements の canvas は ARGB8888
+> (= alpha-premultiplied) で出力するので、 各 renderer は
 > 「src の RGB に既にアルファが掛かっている」前提で合成する
 > (D3D11 = `SrcBlend = ONE` / GL = `GL_ONE` / SDL =
 > `SDL_BLENDMODE_BLEND_PREMULTIPLIED`)。 straight alpha で合成すると
@@ -71,7 +78,7 @@ overlay-modal / navigator フロー / テキスト入力 (WM_CHAR / サロゲー
                        ┌─ iTVPDialogRenderer 実装 ─┐
                        │  SDL3:  SDL_UpdateTexture │
                        │  OGL:   krkrz GLTexture   │
-                       │  Win:   D3D11 DYNAMIC tex │
+                       │  Win:   D3D11 texture     │
                        └────────────────────────────┘
 ```
 
@@ -81,7 +88,7 @@ overlay-modal / navigator フロー / テキスト入力 (WM_CHAR / サロゲー
 
 ### `tTVPElementsDialogManager` (`common/visual/elements/`)
 
-- シングルトンだが **複数インスタンス同時表示に対応** (R6)。 内部は `overlay_session`
+- シングルトンだが **複数インスタンス同時表示に対応**。 内部は `overlay_session`
   を束ねた **z-order 付きインスタンスリスト** (`std::vector<Instance>`、 先頭=最背面 /
   末尾=最前面)。 各 `Instance` は session / フロー状態 / handler / host device / 配置 /
   描画レイヤ (renderer テクスチャキー) / **`modal` フラグ** を個別に持つ。
@@ -163,7 +170,7 @@ elements_modal の VariableStore (`vars` / `text_var`) へホスト側から書�
 `overlay_session::set_var` を呼び、 同名を `"text_var"` で subscribe している
 label が次フレームで自動更新される。 TJS からは `dlg.setVar(name, value)`。
 ソフトウェアキーボードの入力文字列表示のような「ホスト状態 → label」の
-動的反映に使う (Phase 7d 値 API の最小先行版)。
+動的反映に使う。
 
 `text_var` 以外の変数連動フィールドも同じ setVar 経路で駆動できる (詳細は
 elements_modal README「変数 store」節): `text_list` / `rect_list` +
@@ -179,7 +186,7 @@ elements_modal README「変数 store」節): `text_list` / `rect_list` +
 `"index"` + 全行で共有する `"index_offset_var"` (先頭位置) を書くと引く位置が
 `index + offset` になり、 **setVar で先頭位置の変数 1 個を動かすだけで一覧が
 送れる** (行ごとに変数を用意して `text_var` / `visible_var` を回す必要がない。
-範囲外は窓モードでは空文字、 `index_var` だけの従来の使い方は clamp のまま)。
+範囲外は窓モードでは空文字、 `index_var` だけの使い方は clamp)。
 一覧データ自体も `"text_list_var"` で差し替えられる (改行区切り / JSON 配列)。
 
 要素の見た目そのものを駆動するものも同じ経路:  `opacity_var` (要素単位の
@@ -192,11 +199,11 @@ elements_modal README「変数 store」節): `text_list` / `rect_list` +
 トップレベルの `background_opacity_var` (**背景板だけ**の不透明度。 中身の文字や
 ボタンには掛からないので、 下のゲーム画面を透かしても可読性が落ちない)。
 
-### 一覧 widget (`list` / `atlas_scrollbar`) — 2026-08-29 追加
+### 一覧 widget (`list` / `atlas_scrollbar`)
 
-elements_modal 側の追加 (詳細は elements_modal README)。 «窓»
-(`index` + `index_offset_var`) が «文字» までしか持たなかったところを、
-行テンプレート方式の `list` が **位置・当たり・hover・選択・件数不足行の
+elements_modal 側の部品 (詳細は elements_modal README)。 «窓»
+(`index` + `index_offset_var`) は «文字» だけを差し替えるのに対し、
+行テンプレート方式の `list` は **位置・当たり・hover・選択・件数不足行の
 後始末**まで引き受ける。 `atlas_scrollbar` は溝 + つまみ (9-slice 可) を
 `index_offset_var` / `value_var` へ直結し、 ドラッグ・ページ送り・ホイールを
 内蔵する。 ホスト (krkrz) 側の変更は不要で、 行クリックは通常の
@@ -208,29 +215,27 @@ elements_modal 側の追加 (詳細は elements_modal README)。 «窓»
 `PeekTopLevelSize` を使う (単純な文字列検索に戻すと、 入れ子の `"size"` を掴んで
 ダイアログがその大きさに縮む)。
 
-### スムーズスクロール一覧 (`virtual_scroller`) / スライダの `snap` — 2026-10-08 追加
+### スムーズスクロール一覧 (`virtual_scroller`) / スライダの `snap`
 
-elements_modal 側の追加 (詳細は elements_modal README の «スムーズスクロール一覧» /
+elements_modal 側の部品 (詳細は elements_modal README の «スムーズスクロール一覧» /
 «スライダの目盛» 節)。 ホスト (krkrz) 側の変更は不要。
 
 - `virtual_scroller` は窓に収まる行数 + 1 行ぶんのセルを 1px 単位で送り、 行の境目で
   先頭行を `onAction(id, 行)` と `top_row_var` で知らせる。 送りのアニメーション /
-  慣性は session の毎フレームの更新 (`frame_ticker`) で進むので、 ホストは従来どおり
+  慣性は session の毎フレームの更新 (`frame_ticker`) で進むので、 ホストは
   毎フレーム update を呼ぶだけでよい。 セルが «窓» (`index` + `index_offset_var`)
   で一覧を引いていれば、 中身の差し替えもホスト実装なしで済む。
 - スライダ (`slider` / `slider_with_range` / `atlas_slider`) の `"snap": true` で値を
   1 目盛単位に制約。 `atlas_slider` / `atlas_scrollbar` の `"active_var"` は押して
   いる間 `"1"` を書く (一覧の `"bar_active_var"` へ渡して «離したら行へ揃う» に使う)。
-- 同時期の engine 側修正: WINVER の `WM_MOUSEWHEEL` は lParam がスクリーン座標なのに
-  そのまま `OnMouseWheel` へ渡していたため、 ウィンドウが画面の左上に無いとホイールの
-  位置がずれ、 カーソルの下の一覧にホイールが届かなかった (src/core `a68b3bf9` で
-  `ScreenToClient` してから渡すよう修正)。
+- WINVER の `WM_MOUSEWHEEL` は lParam がスクリーン座標なので、 `ScreenToClient` してから
+  `OnMouseWheel` へ渡す (カーソルの下の一覧にホイールを届けるため)。
 
 ### 変数 store の読出と変化通知 (`GetVar` / `DescribeVars` / `OnVar`)
 
 書込 (`SetVar`) の逆向き。 elements_modal 側には元から
 `overlay_session::get_var()` / `list_vars()` / `set_var_watcher()` があり、
-ホスト側のバインドを生やしたもの (2026-08-28)。
+ホスト側はそれをバインドする。
 
 | manager | TJS | 中身 |
 |---|---|---|
@@ -367,7 +372,10 @@ var r = dlg.showModalFile("ui/launcher.jsonc",
   恒久的に変わり、 下げた場合はその場で切り詰める。 0 でキャッシュ無効。
 - `ElementsDialog.setPadIconBase(dir)` — pad_icon (Kenney input prompts) のベース
   ディレクトリ (storage パス、 配下に xbox/ps/switch/keyboard + vector/*.svg)。
-  未設定だと pad_icon は灰色プレースホルダになる。
+  未設定だと pad_icon は灰色プレースホルダになる。 SVG は SVG を描けるプラグイン
+  (layerExVector) が読み込まれているときだけ描ける (本体は SVG を描く部品を持たない)。
+  プラグインが無いと、 `use_font` を省略した pad_icon はフォント版になり、 SVG の
+  `image` は描かれない (ログに 1 回出る)。 仕組みは `ElementsVectorRendering.md` §5。
 - `ElementsDialog.setPadTheme(name)` — "xbox"/"ps"/"switch"/"keyboard"/"none"/"auto"。
   "auto" は接続パッドの系統 (`System.padStyle`) から自動選択する。 系統が判定
   できないプラットフォーム (Windows 等) では、 **パッドが 1 つでも繋がっていれば
@@ -430,10 +438,10 @@ var r = dlg.showModalFile("ui/launcher.jsonc",
   widget を再デコードして差し替える (画面の開き直し不要。 overlay もパネルも
   invalidate される)。 登録前に build した widget は空表示のままなので、
   初回だけは画面 push の前に registerImage しておく。
-- ⚠ **Elements の画像デコーダ (ThorVG/stb) は krkrz の BMP を読めない**
+- ⚠ **Elements の画像デコーダ (stb) は krkrz の BMP を読めない**
   (stb が "bad offset" で拒否)。 セーブサムネイルは BMP 保存 (saveThumbnail)
   なので、 **krkrz Layer に loadImages → saveLayerImage で PNG 化 → その PNG を
-  registerImage** する。 PNG/JPEG/WEBP は ThorVG が直接デコードする。
+  registerImage** する。 PNG/JPEG は stb が前乗算の画素にデコードする。
 - `ElementsDialog.registerLayerImage(name, layer [, left, top, width, height])` —
   **Layer の画素をそのまま** `name` で登録する (エンコードもファイルも介さない)。
   TJS で描いた絵 (TextRender でメッセージ窓と同じ書体で描いた文字など) を毎回
@@ -443,10 +451,9 @@ var r = dlg.showModalFile("ui/launcher.jsonc",
   - 画素は行を上から順に詰め直し (吉里吉里の画像は下から上の並び)、 乗算していない
     アルファ (`ltAlpha` 等) はその場で乗算済みにしてストアへ入れる。 `ltAddAlpha` は
     乗算済みのまま、 `ltOpaque` はアルファを無視して不透明にする。 色の並び
-    (0xAARRGGBB) は ThorVG の ARGB8888 と同じなので並べ替えない。
+    (0xAARRGGBB) は Elements の ARGB8888 と同じなので並べ替えない。
   - Elements 側はストアの項目が生の画素なら `resource_loader::read_raw()` で受け取り、
-    デコードせずに ThorVG の画像を作る (`pixmap` がバッファを参照するだけでコピーも
-    しない)。 1 つの名前に入るのはファイルのバイト列か生の画素のどちらか一方で、
+    デコードせずに `pixmap` の画素にする。 1 つの名前に入るのはファイルのバイト列か生の画素のどちらか一方で、
     登録し直すと種類ごと置き換わる。
 
 ### セッション共有変数 (static、 `ElementsDialog.getSharedVars` ほか)
@@ -467,7 +474,7 @@ var r = dlg.showModalFile("ui/launcher.jsonc",
 var cfg = ElementsDialog.getSharedVars();      // %[ "cfg_bgm" => "70", ... ]
 // ロード
 ElementsDialog.clearSharedVars();
-foreach_dict_of(cfg, function(k, v) { ElementsDialog.setSharedVar(k, v); });
+Scripts.foreach(cfg, function(k, v) { ElementsDialog.setSharedVar(k, v); });
 ```
 
 値は**文字列**で出入りする (変数 store の素の型)。 数値として使うなら
@@ -494,8 +501,10 @@ widget の初期値 (`initial` / `value`) は出ない — 「誰も触ってい
 
 ### 読み上げ (スクリーンリーダー対応、 static)
 
-overlay の画面を OS のアクセシビリティ API (UIA / NSAccessibility / AT-SPI) へ
-出す (AccessKit。 `KRKRZ_USE_A11Y`、 デスクトップの通常ビルドで既定 ON)。
+overlay の画面を OS のアクセシビリティ API (UIA / NSAccessibility / AT-SPI /
+iOS の UIAccessibility / Android の AccessibilityNodeProvider) へ出す (AccessKit。
+`KRKRZ_USE_A11Y`、 Windows / macOS / Linux / iOS / Android の通常ビルドで既定 ON。 外枠の設定で OFF にできる)。
+Android の View との橋渡しは `sdl3/environ/A11yAndroid.cpp`。
 画面 JSON の `"a11y"` キー (Elements 側 `docs/accessibility.md` §4) がそのまま効く。
 仕様と使い方の全体は umbrella の `doc/specification/accessibility.md`。
 
@@ -530,7 +539,11 @@ button / slider / dial / thumbwheel の枠がまとめて付く/消える。 状
 (通常 / オーバー / 押し下げ / 無効) を素材として持つ画像 UI では、 枠が絵に
 重なって邪魔になるので既定の OFF のままにする。 **OFF でもフォーカス自体は
 生きている**ので、 キー/パッドのナビゲーションと `hilite` frame への切替は
-従来どおり動く。
+動く。
+
+読み出しは初期化の前でも実際に効く値を返す (スクリプトが設定していなければ
+`false`)。 一時的に変える画面は、 入るときに読んで出るときに書き戻せばよい
+(部品見本の elements_gallery / elements_flow がそうしている)。
 
 > クラス内から触るときは `global.ElementsDialog.focusRing`。 `ElementsDialog` を継承した
 > クラスのメソッド内で素の `ElementsDialog` と書くと親クラス参照になり、 static
@@ -538,20 +551,24 @@ button / slider / dial / thumbwheel の枠がまとめて付く/消える。 状
 
 ### 描画密度 (static、 `ElementsDialog.renderScale`)
 
-overlay の ThorVG ラスタライズ密度を切り替える。 表示中の画面にも次フレーム
+overlay のラスタライズ密度を切り替える。 表示中の画面にも次フレーム
 から反映されるので、 品質/負荷の比較にも使える。
 
 - `0` (既定) = **auto**: 最終 present サイズで直接ラスタライズする。 authored
   サイズと表示先が異なる場合は fit 倍率ぶんの buffer で描く (縮小なら小さく、
   フルスクリーン等の拡大なら大きく = 拡大でも滲まない)。
 - `>0` = authored 論理サイズ × この倍率で描き、 present 時に GPU 拡縮する
-  (`1.0` = 原寸レンダ→拡縮表示、 `2.0` = 旧 supersampling 相当)。
+  (`1.0` = 原寸レンダ→拡縮表示、 `2.0` = 2 倍で描いて縮小表示)。
 
 パネルの配置 / 拡縮の基準領域は、 画面 JSON top-level の **`"base"`** で選ぶ:
 
 - `"window"` (既定) — **ウィンドウ (surface) 全体**。 ゲーム画像の DestRect には
   追従しない (Dot by dot 等でゲームがインセット表示でも、 パネルはウィンドウ
-  全面基準)。 システムメニュー等の「画面 UI」向け。
+  全面基準)。 システムメニュー等の「画面 UI」向け。 切り欠きや OS の操作バーで
+  隠れる端 (セーフエリアの外) に掛かるときは、 倍率は変えずに位置だけ内側へ寄せる。
+  ゲーム画像の上は隠れる端でも置いてよい範囲とみなす (画像に合わせた配置は動かない)。
+  範囲に収まらない大きさのパネルも動かさない。 環境変数 `KRKRZ_SAFEAREA="左,上,右,下"`
+  (実ピクセルの余白) で、 切り欠きの無い環境でも同じ条件を作って確かめられる。
 - `"content"` — **ゲーム画像の表示領域 (DestRect)**。 レターボックスや
   インセット表示でもゲーム画像に張り付き、 拡縮もゲーム画像と同率になる。
   字幕窓のようにゲーム画像へ追従させたいパネル向け。 DestRect が無効な場合は
@@ -576,7 +593,7 @@ ElementsDialog.baseSize = [1920, 1080];  // UI は 1920x1080 基準で author
 ElementsDialog.baseSize = void;          // 既定へ戻す (基準面 = primary layer)
 ```
 
-- 未設定 (既定) は従来どおり **primary layer サイズ** が基準。 ゲーム画面
+- 未設定 (既定) は **primary layer サイズ** が基準。 ゲーム画面
   いっぱいに UI を author する構成 (基準面 = authored) はそのままでよい。
 - ゲーム画面が低解像度 (例 640x400) で UI だけ高解像度 (例 1920x1080) の
   構成では、 primary layer 基準だと fit が UI author 基準の数倍になり、
@@ -602,10 +619,9 @@ ElementsDialog.baseSize = void;          // 既定へ戻す (基準面 = primary
 DestRect に適用する (cursor-warp は逆変換)。 論理面と実ピクセルが一致する環境では
 素通し。 WINVER の描画側はこの換算をしないので SDL ホストだけで行う。
 
-> フルスクリーン (4K 等) では auto 密度の全面ラスタが高価になる
-> (実測: 3840x2160 全面 ThorVG ≈ 70ms)。 `ElementsDialog.partialRedraw = true`
-> (既定) なら hover 等の変化は矩形限定 (~12ms) で済むので、 全面描画へ
-> 落とす設定は避けること。
+> フルスクリーン (4K 等) では auto 密度の全面ラスタが高価になる (CPU 版)。
+> `ElementsDialog.partialRedraw = true` (既定) なら hover 等の変化は矩形限定で
+> 済むので、 全面描画へ落とす設定は避けること。
 
 ゲーム側セットアップ例:
 
@@ -619,13 +635,11 @@ ElementsDialog.defaultFontFamily =
 
 ### 再ラスタライズ抑止 (static、 `ElementsDialog.renderCache` / `ElementsDialog.renderCount`)
 
-overlay は従来、 アクティブな全パネルを**毎フレーム** ThorVG (CPU) で再ラスタ
-ライズしてテクスチャへ再アップロードしていた (720p で約 92 万 px/パネル)。
 `renderCache = true` (既定) では「update (状態更新) と rasterize (描画) の分離」
-により、 変化の無いフレームはラスタライズ + 全クリア + アップロードを丸ごと
-省略し、 レンダラ (SDL / OGL / D3D11) が layer 単位で保持している前回テクスチャ
+により、 変化の無いフレームはラスタライズ + 全クリア + アップロード (GPU 版では
+描画) を丸ごと省略し、 レンダラ (SDL / OGL / D3D11) が layer 単位で保持している前回テクスチャ
 を同じ位置に提示するだけになる。 アイドル中の CPU 負荷が大幅に下がる
-(Switch 等の非力な CPU 向け)。
+(家庭用機など非力な CPU で効く)。
 
 - ダーティ (再描画) になる契機: 入力イベントの転送 (マウス移動含む) /
   focus・hover の変化 / パーツ演出 (`animate`) の再生中 / `setVar` ・言語切替の
@@ -634,16 +648,16 @@ overlay は従来、 アクティブな全パネルを**毎フレーム** ThorVG
   ウィンドウリサイズ・デバイス切替・`renderScale` 変更 (描画条件の不一致)。
 - 状態更新 (変数 poll / パーツ演出 tick / 退場演出の完了検出 / 遅延 focus 適用 /
   キャレット点滅タイマ) は描画をスキップするフレームでも毎フレーム実行される
-  (`overlay_session::update()`)。 挙動は従来と変わらず、 描画だけが省略される。
-- `ElementsDialog.renderCache = false` で従来どおり毎フレーム再描画 (負荷 A/B 比較・
+  (`overlay_session::update()`)。 挙動は変わらず、 描画だけが省略される。
+- `ElementsDialog.renderCache = false` で毎フレーム再描画 (負荷 A/B 比較・
   問題切り分け用のランタイム逃げ道)。
 - `ElementsDialog.renderCount` (読取専用) は実際にラスタライズした累計回数。 アイドル時
   に増えていなければキャッシュが効いている (検証・負荷比較用カウンタ)。
 
 ### 部分再描画 (static、 `ElementsDialog.partialRedraw`)
 
-`renderCache` はパネル単位の「全か無か」で、 変化のあるフレームは常に全面を
-再ラスタライズしていた。 `partialRedraw = true` (既定) では、 **ダーティが矩形
+`renderCache` はパネル単位の「全か無か」で、 変化のあるフレームは全面を描き直す。
+`partialRedraw = true` (既定) では、 **ダーティが矩形
 で特定できる変化はその矩形だけを描き直す**。
 
 - 矩形化される契機:
@@ -658,8 +672,8 @@ overlay は従来、 アクティブな全パネルを**毎フレーム** ThorVG
     たびに subject の未変換矩形を `xform_state` へ控えるので、 ホストは
     それと変換量から実描画矩形を**算術だけで**求められる
     (`transformed_bounds()`)。 tick の前後で求めて両方を積む (動いた元の
-    場所も塗り直す必要があるため)。 **要素ツリーを走査しないのが要点** —
-    走査方式も試したが +1.9ms/frame でラスタの節約を食い潰した
+    場所も塗り直す必要があるため)。 **要素ツリーを走査しない**ので、 変換の
+    適用順も proxy と同じになり残像が出ない
 - 全面のままの契機: 入力転送 (マウス移動含む)、 言語切替、
   `invalidate()`、 画面遷移エフェクト混色中。
   範囲を特定できない契機は**呼び出し側で明示的に全面ダーティにする**設計
@@ -673,138 +687,27 @@ overlay は従来、 アクティブな全パネルを**毎フレーム** ThorVG
   `overlay_session::render_to_buffer_partial()` が矩形を外側 1px 膨らませて
   **その矩形だけクリア** → **`view::draw_bounds` で矩形外の要素をカリング**
   (composite / layer の子カリングが `view_bounds` を見る = shape 生成ごと省く)
-  → **ThorVG `Canvas::viewport` でラスタ範囲も矩形に限定** → core 側が
+  → **`canvas::viewport` でラスタ範囲も矩形に限定** → core 側が
   `iTVPDialogRenderer::ReleaseBufferRect` で**その矩形だけテクスチャへ転送**。
-- `ReleaseBufferRect` は SDL (`SDL_UpdateTexture` の rect 版) と OGL
-  (`GLTexture::UpdateTexture` の部分矩形) で実装済み。 未実装レンダラ
-  (D3D11 = WINVER) は基底の既定実装が全面 `ReleaseBuffer` へフォールバック
-  するので正しさは保たれる。
+- `ReleaseBufferRect` は SDL (`SDL_UpdateTexture` の rect 版)・ OGL
+  (`GLTexture::UpdateTexture` の部分矩形)・ D3D11 (`UpdateSubresource` の box) が
+  実装している。 GPU 版はダイアログのテクスチャを残したまま、 矩形の中だけを
+  描き直す。
 - 前提として **`renderCache` 有効時のみ機能する** (staging に前回フレームが
   残っていることが条件)。 buffer サイズ変化 / 遷移エフェクト混色中 /
   ダーティ矩形が面積の 3/4 以上を占める場合は全面描画へ自動フォールバック。
 - `ElementsDialog.partialRedraw = false` で常に全面再描画 (A/B 比較・切り分け用)。
   実際に部分描画できた回数は `renderStats.partials`。
 
-実測 (Windows SDL、 ラスタ 1 回あたりの時間):
+部分再描画と全面描画の比較の計測は [ElementsRenderingHistory.md](ElementsRenderingHistory.md)
+付録 A。
 
-| シナリオ | 全面 | 部分 | |
-|---|---|---|---|
-| キャレット点滅 | 3505us | 1700us | -52% |
-| HUD カウンタ (毎フレーム setVar) | 1580us | 998us | -37% |
-| アニメ小 (無限 yoyo) | 2320us | 1489us | -36% |
-| アニメ広域 (大パネル) | 3089us | 2188us | -29% |
-| 複合 3 パネル | 1544us | 1041us | -33% |
-
-効いているのは主に **`view::draw_bounds` による子要素カリング** (矩形外の
-要素は shape 生成ごと省かれる) で、 ThorVG viewport によるラスタ範囲限定
-だけでは -21% に留まった (コストの大半は shape 生成側にある)。 全面再描画
-した絵とのピクセル差は無し (文字列の伸縮・hover 状態とも完全一致。
-キャレットのみ AA 境界の数 px・輝度差 2)。
-
-実測 (NX 実機 EDEV / Release、 `-benchauto`。 ラスタ 1 回あたり / CPU 占有):
-
-| シナリオ | 導入前 | 導入後 | |
-|---|---|---|---|
-| HUD カウンタ (毎フレーム setVar) | 8747us / 54.5% | **5949us / 37.3%** | -32% |
-| アニメ小 (無限 yoyo) | 12688us / 78.2% | **9108us / 56.4%** | -28% |
-| アニメ広域 (大パネル) | 16317us / 93.9% / **54.5fps** | **11904us / 74.5% / 60.0fps** | -27% (**フレーム落ち解消**) |
-| 複合 3 パネル | 8748us / 54.9% | **5935us / 37.9%** | -32% |
-| 静的パネル | ラスタ 0 回 / 0.6% | 変化なし | (既にゼロコスト) |
-
-演出の矩形化は「毎フレーム要素ツリーを走査して bounds を得る」方式を一度
-試して取り下げている (+1.9ms/frame でラスタの節約を上回った上、 変換後の
-実描画範囲を再現しきれず残像が出た)。 現行は **proxy が描画時に既に
-持っている `ctx.bounds` を控える**方式で、 走査ゼロ・変換の適用順も
-proxy と同一なので原理的に残像が出ない。 有限アニメ (移動+拡縮+回転) を
-完走させた後の画素比較で、 全面再描画と**完全一致**を確認済み。
-
-NX 実機 (EDEV / Release) では、 矩形を特定できないシナリオ
-(counter / anim / multi) の数値が導入前と一致 = **回帰なし**を確認済み
-(部分再描画が発動しないので当然だが、 カリング追加による副作用がない
-ことの確認になる)。 NX でのキャレット部分再描画の効果測定は下記の理由で
-自動化できないため、 実画面 (テキスト入力を持つゲーム画面) での確認となる。
-
-⚠ **テキスト欄に focus が入るとソフトウェアキーボードが開く** (Switch /
+⚠ **テキスト欄に focus が入るとソフトウェアキーボードが開く** (家庭用機 /
 Android 等。 ホストが focus に追従して出す)。 **表示しただけで focus が
 入る `initial_focus` 指定は、 そうしたプラットフォームでは避けること**。
 `elements_bench` の caret パネルも initial_focus を持たず、 クリックして
 初めて点滅する。 自動計測の caret A/B は `-benchcaret` を明示指定した
 ときだけ実行される (既定の `-benchauto` はテキスト欄に focus しない)。
-
-### overlay 描画コストの内訳 (2026-08-13 実測、 Windows SDL)
-
-部分再描画で「描く範囲」は絞り切ったので、 残りは範囲内を描くコストになる。
-その内訳を測ると **ほぼ全てテキスト**だった:
-
-| 内容 | ラスタ 1 回 |
-|---|---|
-| ラベル 20 個 | 12.3ms |
-| box 20 個 (同数・同面積) | 0.23ms |
-
-グリフ数に比例する (4 文字×20=8.7ms / 16 文字×20=15.4ms / 48 文字×20=33.7ms)
-ので、 内訳は概ね **28us/グリフ + 320us/テキスト 1 本**。 これは ThorVG SW の
-**グリフ輪郭ラスタライズを毎フレーム行っている**ぶんで、 整形結果 (shaping)
-を使い回しても消えない。 実際に以下を試して効果が無いことを確認済み:
-
-- 整形済み `tvg::Text` を (文字列/フォント/サイズ/spacing/locale) でキャッシュ
-  して `Paint::ref()` で保持 → 変化なし
-- 色/変換を「前回と同じなら設定しない」ようにして再テッセレーションを抑止
-  → 変化なし
-
-効いたのは**テキスト描画のバッチ化**のみ (テキスト 1 本ごとに ThorVG の
-add/update/draw/sync/remove を回していたのをやめ、 1 フレーム 1 サイクルに
-まとめた: ラベル 20 個で 15.2ms → 12.3ms)。
-
-### テキスト run のビットマップキャッシュ (2026-08-13 導入)
-
-上記を受けて、 **同じ内容のテキストは 1 度だけラスタライズして、 以後は
-その ARGB ビットマップを貼り直す**ようにした (elements 側 `text_backend_tvg`)。
-即時モードの canvas のままテキストだけ実質保持モードになる。
-
-- キャッシュ鍵 = 文字列 / フォント / locale / サイズ / 字間 / 色 / 拡大率。
-  上限 4M px (≒16MB) を超えたら古いものから捨てる
-- **初めて見る文字列はキャッシュに載せず従来の輪郭描画で描く**。 毎フレーム
-  変わるテキスト (HUD カウンタ等) はどうせ必ずミスするので、 載せると
-  オフスクリーン描画のぶん却って遅くなるため。 2 回目に現れて初めて載せる
-- 回転/スキュー中・グラデーション塗りは対象外 (従来経路のまま)
-- 環境変数 `ELEMENTS_TEXTCACHE_OFF=1` で従来経路に固定できる (A/B 用)
-
-効果 (ラスタ 1 回あたり、 Windows SDL):
-
-| シナリオ | 導入前 | 導入後 |
-|---|---|---|
-| ラベル 20 個 (毎フレーム全面) | 12.3ms | **9.5ms** |
-| 全面再描画 (partialRedraw=OFF) の各シナリオ | — | **-25〜35%** |
-| 部分再描画併用時 (既定) | — | -0〜20% (元々描く量が少ない) |
-
-バッチ化と合わせると 15.2ms → 9.5ms で **-38%**。
-
-**NX 実機 (EDEV / Release / -benchauto、 ラスタ 1 回あたり)**:
-
-| シナリオ | 導入前 | 導入後 |
-|---|---|---|
-| idle を毎フレーム全面ラスタ (renderCache OFF) | 29.6ms (32fps) | **19.3ms (48fps)** |
-| anim 広域 | 11.9ms | **9.7ms** |
-| anim 小 | 9.1ms | **8.1ms** |
-| counter / 複合 | 5.9ms | 5.9〜6.0ms (横ばい) |
-
-counter / 複合が横ばいなのは**設計どおり**で、 毎フレーム内容が変わる
-テキストは (2 回目に現れないので) キャッシュに載らない。 効くのは
-「同じ文言を描き続ける」 通常の UI で、 そこが最大 -35% になる。
-
-輪郭描画との画素差は 「別バッファに描いてから合成する」 ことによる丸め差で、
-拡大比較しても品質は同等 (完全一致ではない)。
-
-⚠ 実装上の落とし穴 (elements 側を触るとき):
-- `tvg::Text` の原点は**行の上端**でありベースラインではない
-- canvas に add した paint は remove で所有権ごと手放されるので、 同じ
-  Picture を毎フレーム貼り回せない。 キャッシュはテンプレートとして持ち、
-  描画には `duplicate()` を渡す (pixmap 描画と同じ作り)
-- 貼付位置は整数画素へ吸着させる (端数のままだと ThorVG が再サンプルする)
-
-さらに削るなら **シーンの保持 (retained 化)** — 毎フレーム全 Shape を作り直す
-即時モードをやめ、 変化した paint だけ更新する。 ThorVG の damage 機構
-(`TVG_PARTIAL`) もこれとセットで初めて使える。
 
 ### 描画パイプラインの区間計測 (static、 `ElementsDialog.renderStats` / `renderStatsReset()`)
 
@@ -822,7 +725,7 @@ PaintOverlay / RenderInstance に計測点を常設。 steady_clock 数回/フ�
 | `presents` | PresentOverlay 呼出回数 |
 | `totalUs` | PaintOverlay 全体の所要時間 (microsecond、 以下同) |
 | `updateUs` | update (変数 poll / 演出 tick / dirty 判定) |
-| `rasterUs` | render_to_buffer (ThorVG CPU ラスタ + 全クリア) |
+| `rasterUs` | render_to_buffer (CPU 版はラスタ + クリア。 GPU 版は描画命令を受け口へ積むまで) |
 | `acquireUs` | AcquireBuffer (staging 確保 / テクスチャ lock 待ち) |
 | `uploadUs` | ReleaseBuffer (テクスチャ転送) |
 | `presentUs` | PresentOverlay (提示) |
@@ -834,114 +737,39 @@ PaintOverlay / RenderInstance に計測点を常設。 steady_clock 数回/フ�
 計測用ベンチ画面 = **`data/elements_bench/`** (コアデモ)。 更新パターン別の
 シナリオ (静的 / キャレット点滅 / 毎フレーム setVar / アニメ小 / アニメ広域 /
 複合) を数字キーで切り替え、 renderCache の A/B (R キー) と負荷内訳を
-500ms ごとに表示する。 renderCache 効果の実測、 部分再描画 (ダーティ矩形化)
-導入時の before/after 確認に使う。
+500ms ごとに表示する。 renderCache・部分再描画・GPU 版の効果を確かめるのに使う。
 
-実測知見 (NX 実機 EDEV / Release, 2026-08-13, -benchauto スイープ):
-- **renderCache の効果は決定的**: idle パネル 1 枚でも cache OFF だと全面
-  再ラスタ 29.6ms/回で fps 32 まで低下 (share 96.5%)。ON なら share 0.6% /
-  60fps (アイドルはゼロコスト化)。旧挙動 (毎フレーム再ラスタ) の重さの
-  定量確認でもある。
-- **NX の支配項は raster (ThorVG CPU)**: upload は 0.1〜0.8ms/frame と軽い
-  (Windows のスパイクとは逆傾向)。raster は counter 小パネル 8.9ms /
-  anim 小 12.8ms / anim 広域 16.4ms (fps 54 に低下) / 複合 cache OFF 17fps。
-- 毎フレーム更新系 (HUD カウンタ・アニメ) は renderCache が効かず 55〜94%
-  を消費 → **部分再描画 (ダーティ矩形) はラスタ矩形限定を本命に据える**
-  (発動条件成立)。
+### テクスチャ転送経路
 
-実測知見 (Windows SDL, 2026-08-12, -benchauto スイープ):
-- raster (ThorVG) は 1 回 1.6〜5.2ms でパネル内容/サイズに応じて安定
-  (毎フレーム再ラスタのシナリオでは定常の支配項)。
-- upload が 1 回 ~15ms に張り付く現象があった → **原因判明・解消済み**
-  (次節)。当時 「SDL レンダラのテクスチャ同期起因」 と推定していたが誤りで、
-  実際は既定 DrawDevice (`sdlogl`) の PBO 経路だった。
-
-### テクスチャ転送経路 (2026-08-13 に見直し・解消)
-
-overlay のアップロードが 1 回 13〜14ms かかり、CPU も 1 コア分を食っていた。
-DrawDevice ごとに経路が違うので、まず**どの経路が動いているか**を確認する
-(SDL ビルドの既定は `-drawdevice=sdlogl` = OpenGL 直接)。
+CPU 版の overlay は、 DrawDevice ごとに次の経路でテクスチャへ転送する。 変化の無い
+フレーム (renderCache のヒット) は転送しない。 部分再描画では変わった矩形だけ送る。
 
 | DrawDevice | レンダラ | 転送 |
 |---|---|---|
-| `sdlogl` / `ogl` (SDL 既定) | `OGLDialogRenderer` | `glTexSubImage2D` |
-| `sdl` | `SDLDialogRenderer` | `SDL_UpdateTexture` |
-| WINVER (`BasicDrawDevice`) | `D3D11DialogRenderer` | `UpdateSubresource` |
+| `sdlogl` / `ogl` (SDL の既定) | `OGLDialogRenderer` | `glTexSubImage2D`。 直接転送か PBO かを転送量で選ぶ (下記) |
+| `sdl` | `SDLDialogRenderer` | `SDL_UpdateTexture` (矩形版) |
+| WINVER (`BasicDrawDevice`) | `D3D11DialogRenderer` | `D3D11_USAGE_DEFAULT` のテクスチャへ `UpdateSubresource(box)` |
 
-**① OpenGL 経路の PBO をやめた**。 `GLTexture::UpdateTexture` は PBO を
-map して書き、`glTexSubImage2D` で吸い上げる形だが、**ANGLE (GLES→D3D11) では
-PBO からの転送で内部的にバッファを読み戻すため、毎フレーム書き換える overlay
-では同期待ちになる** (しかもビジーウェイト)。 overlay の元データは既に CPU 側の
-staging にあり PBO に書き写す意味も無いので、`GLTexture::UpdateTextureDirect`
-(部分矩形は `GL_UNPACK_ROW_LENGTH` で読み飛ばす = コピー 0 回) を新設して
-直接転送に切り替えた。 環境変数 `KRKRZ_DLGTEX=pbo` で旧経路に戻せる。
+GPU 版 ([ElementsVectorRendering.md](ElementsVectorRendering.md) §4) は overlay の画素を
+転送せず、 アトラスに載せる画像だけを送る。
 
-| 計測 (5 秒、counter / anim 広域) | PBO (旧) | 直接 (新) |
-|---|---|---|
-| upload 1 回 | 13.7〜14.5ms | **9〜56us** |
-| プロセス CPU 時間 | 5.7〜6.3 秒 | **1.1〜1.8 秒** |
+- **OpenGL**: `GLTexture::UsePBOForUpload(bytes)` が転送バイト数で選ぶ (256KB 未満は直接、
+  以上は PBO)。 直接転送 (`GLTexture::UpdateTextureDirect`) は部分矩形を
+  `GL_UNPACK_ROW_LENGTH` で読み飛ばし、 CPU 側でのコピーをしない。 **ANGLE
+  (`GL_RENDERER` に "ANGLE" を含む) では常に直接転送** (ANGLE は PBO からの転送で
+  バッファを読み戻すため、 毎フレーム書き換える用途では同期待ちになる)。 ゲーム本画面の
+  転送も同じ判定を使う
+- **D3D11**: 転送は `ReleaseBuffer` / `ReleaseBufferRect`、 提示 (`PresentOverlay`) は
+  `RenderSRV` で描くだけ。 提示のコストはパネルの大きさに依らない
+- 切り分け用: 環境変数 `KRKRZ_DLGTEX=pbo` で overlay を常に PBO にする。 ゲーム本画面は
+  `System.texUploadUsePBO` (void = 自動 / true = PBO / false = 直接) か環境変数
+  `KRKRZ_GLTEXUP=pbo|direct`。 `KRKRZ_GLTEXFMT=rgba` / `rgba-noswizzle` で BGRA のテクスチャ
+  (と読み出し時の赤青の入れ替え) が無い GL を再現できる (BGRA が無い GL では overlay の画素を
+  送る前に赤と青を入れ替える)
+- ⚠ **Windows の計測値は試行ごとに数倍振れる** (デスクトップコンポジタ等との競合と
+  思われる)。 経路の判断は家庭用機の実機の値で行う (誤差 1% 以内で再現する)
 
-CPU **-70〜83%**。 fps は元々フレーム上限に張り付いていて変わらないが、
-1 コア分を無駄に焼いていたのが無くなる。
-
-**② WINVER (D3D11) をアップロードと present に分けた**。 旧実装は
-`ReleaseBuffer` が no-op で、`PresentOverlay` が毎回 DYNAMIC テクスチャへ
-`Map(WRITE_DISCARD)` + 全面 memcpy していた。 **renderCache でラスタを省略
-した「変化なし」フレームでも全面転送が走っていた**ことになる。
-`D3D11_USAGE_DEFAULT` + `UpdateSubresource(box)` に変え、`ReleaseBuffer` /
-`ReleaseBufferRect` で転送、present は `RenderSRV` で描くだけにした。
-
-| 計測 (静止パネル / renderCache ヒット中) | 旧 | 新 |
-|---|---|---|
-| 420x360: present / 1 フレーム総計 | 75us / 113us | **5us / 39us** |
-| 1240x680: present / 1 フレーム総計 | 323us / 365us | **5us / 39us** |
-
-静止 UI の常時コストが **-65〜89%**、かつ**パネルサイズ非依存**になった。
-`Map(WRITE_DISCARD)` はリソース全体を捨てる契約なので部分更新ができない
-(だから DEFAULT + `UpdateSubresource` にした) 一方、全面転送だけは
-`WRITE_DISCARD` の方が速いため、**大パネルを毎フレーム全面ラスタする**
-ケースのみ 267us → 401us と僅かに不利になる。 部分再描画が効く通常の
-使い方では圧倒的に新実装が有利。
-
-`-drawdevice=sdl` の `SDL_UpdateTexture` 経路は元から 65〜214us で問題なし。
-
-**③ ゲーム本画面は転送サイズで経路を選ぶようにした** (2026-08-13)。
-
-一度 「本画面は PBO と直接転送で実測差が無い」 と結論したが **それは誤り**で、
-**フレーム上限を外した状態 (137fps) で測っていたため待ちがフレーム全体に
-分散して経路差が消えていた**。 通常どおりフレーム上限のある状態で測り直すと
-はっきり差が出る。
-
-NX 実機実測 (`data/upload_bench`、 60fps 上限下、 転送が実時間に占める割合):
-
-| 更新の形 | PBO | 直接転送 | **既定 (自動判定)** |
-|---|---|---|---|
-| dense (全画面 1 矩形 = 3.5MB) | 11.9% | 16.9% | **9.2%** |
-| sparse (小矩形 40 個 = 各 9KB) | **29.7%** | 5.9% | **5.8%** |
-
-**形によって速い経路が逆転する**。 固定コストを逆算すると
-**PBO = 121us/回 + 2.5GB/s、 直接転送 = 16us/回 + 1.25GB/s** で、
-交差点は約 **256KB**。 そこで `GLTexture::UsePBOForUpload(bytes)` が
-**転送バイト数で選ぶ**ようにした (256KB 未満は直接、 以上は PBO)。
-
-sparse = **立ち絵 + UI が散在して個別更新される実案件の形**。 ここが
-旧既定 (常に PBO) では 29.7% を食っていたのが 5.8% になる (**-80%**)。
-dense も 11.9% → 9.2% で悪化しない。
-
-**ただし ANGLE (Windows の GLES→D3D11) はサイズに関係なく PBO が致命的に
-遅い**ため (全画面 1 枚で 10〜13ms、 実時間の 60〜80%)、 `glGetString(GL_RENDERER)`
-に "ANGLE" を含む場合は常に直接転送にしている。
-
-overlay 側も同じ判定に統一した (部分再描画の矩形は小さいのでほぼ直接転送)。
-NX の `elements_bench` で回帰が無いことを確認済み (全シナリオ 60fps 維持)。
-
-参考: 同じ 3.5MB の全面転送で **OpenGL (ANGLE) 1.1ms 対 D3D11
-`UpdateSubresource` 0.29ms 対 `SDL_UpdateTexture` 0.32ms**。 ANGLE の GLES
-テクスチャ転送はネイティブ D3D11 の 3〜4 倍遅い。
-
-⚠ **Windows の計測値は試行ごとに数倍振れる** (デスクトップコンポジタ等との
-競合と思われる)。 経路の判断は **NX 実機の値で行うこと** (NX は誤差 1% 以内で
-再現する)。
+経路を決めたときの計測は [ElementsDialogHistory.md](ElementsDialogHistory.md)。
 
 ### 転送コストの計測画面 (`data/upload_bench`)
 
@@ -950,7 +778,7 @@ NX の `elements_bench` で回帰が無いことを確認済み (全シナリオ
 
 - 操作: `1` = dense / `2` = sparse / `P` = 経路切替 / `C` = 計測リセット
 - 自動: `krkrz64.exe <data> -uploadauto` で全組合せを無操作計測し
-  `@upload ...` 行をログへ出して終了 (NX は `nxctl upload-inst`)
+  `@upload ...` 行をログへ出して終了
 - 経路の実行時切替は **`System.texUploadUsePBO`** (void = 既定 = サイズによる
   自動判定 / true = PBO 強制 / false = 直接転送 強制)。 環境変数を渡せない
   実機用。 環境変数 `KRKRZ_GLTEXUP=pbo|direct` も同じ意味
@@ -996,8 +824,8 @@ const TVPSDLDialogAPI_v1* api = TVPGetSDLDialogAPI(TVP_SDL_DIALOG_API_VERSION);
 実装は `DialogPluginService.cpp` (KRKRZ_USE_ELEMENTS ゲート)。 handle は
 `on_close` が返るまで有効で、 死んだ handle は生存レジストリで弾かれる。
 将来の拡張 (SDL_Renderer への描画 hook 等) は version を上げた別 struct を
-同じ entry point から返す。 利用例: krkrz_nx の `plugins/softkey`
-(Elements ベース英数字ソフトウェアキーボード)。
+同じ entry point から返す。 利用例: Elements ベースの英数字ソフトウェア
+キーボードを別プラグインとして提供する、など。
 
 ### `iTVPDialogRenderer` (DrawDevice 適合) と提供口 `iTVPDialogRendererHost`
 
@@ -1006,8 +834,8 @@ const TVPSDLDialogAPI_v1* api = TVPGetSDLDialogAPI(TVP_SDL_DIALOG_API_VERSION);
 | 実装 | 場所 | 方式 |
 |---|---|---|
 | `tTVPSDLDialogRenderer` | `sdl3/visual/SDLDialogRenderer.cpp` | `SDL_Texture (STREAMING, ARGB8888)` + `SDL_UpdateTexture` + `SDL_RenderTexture` |
-| `tTVPOGLDialogRenderer` | `common/visual/opengl/OGLDialogRenderer.cpp` | krkrz `GLTexture` (PBO 経由 UpdateTexture) + `GLTextureDrawer` straight-alpha 合成。SDL/WIN 両 OGL DrawDevice 共用 |
-| `tTVPD3D11DialogRenderer` | `win32/visual/D3D11DialogRenderer.cpp` | **WINVER (BasicDrawDevice/D3D11)**。CPU staging → DYNAMIC tex (`B8G8R8A8`) → クアッド α 合成。overlay 動画と同じ `tTVPVideoPresenterD3D` ブリッタを layer ごとに流用。Elements の overlay バッファ `0xAARRGGBB` はメモリ上 BGRA で `DXGI_FORMAT_B8G8R8A8_UNORM` と一致するため swizzle 不要 |
+| `tTVPOGLDialogRenderer` | `common/visual/opengl/OGLDialogRenderer.cpp` | krkrz `GLTexture` (転送量で直接転送か PBO かを選ぶ) + `GLTextureDrawer` premultiplied 合成。SDL/WIN 両 OGL DrawDevice 共用 |
+| `tTVPD3D11DialogRenderer` | `win32/visual/D3D11DialogRenderer.cpp` | **WINVER (BasicDrawDevice/D3D11)**。CPU バッファ → `UpdateSubresource` で変わった矩形だけ転送 (`B8G8R8A8`) → クアッド α 合成。overlay 動画と同じ `tTVPVideoPresenterD3D` ブリッタを layer ごとに流用。Elements の overlay バッファ `0xAARRGGBB` はメモリ上 BGRA で `DXGI_FORMAT_B8G8R8A8_UNORM` と一致するため swizzle 不要 |
 
 `AcquireBuffer(layer, w, h)` / `ReleaseBuffer(layer)` / `PresentOverlay(layer, x, y, w, h)` /
 `ReleaseLayer(layer)` + `GetSurfaceSize` / `GetDestRect` の 6 関数。 **`layer` は overlay
@@ -1087,20 +915,19 @@ DrawDevice / Window の入力ハンドラは `TVP_DIALOG_INTERCEPT` マクロで
   シェル操作に必須のキーはホストホットキー (下記) と組み合わせて確保する。
   用途 3 態: モーダルダイアログ (`showJson(json)`) / 操作パネル
   (`showJson(json, true, false)`) / 表示専用 HUD (`showJson(json, false)`)。
-- **テキスト入力フォールバック** (2026-08-10): `grabFocus=false` のパネルでも、
+- **テキスト入力フォールバック**: `grabFocus=false` のパネルでも、
   クリック等で **input_box 等のテキスト入力ウィジェットが focus されている間**
   (`focus_consumes_text()`) は、 そのインスタンスへキー/テキスト (`Agent.text` /
-  IME 含む) が届く。 未処理キーは従来どおりゲームへ素通しなので、 テキスト欄から
+  IME 含む) が届く。 未処理キーはゲームへ素通しなので、 テキスト欄から
   focus が外れれば (別ウィジェットのクリック等) ゲームのホットキーも復帰する。
-  「クリックでキャレットが出るのに文字が届かない」ギャップの解消 = 見えている
-  キャレットと入力の行き先が常に一致する。
+  見えているキャレットと入力の行き先が常に一致する。
 
 例: 左上メニュー (`grabFocus=true`) + 右下 HUD パネル (`grabFocus=false`) を同時表示。
 メニューにフォーカスがあるが、 メニューが使わない `P` キーは passthrough でゲームに届き、
 ゲーム側ホットキーが生きる (`data/startup.tjs` の openMenu / togglePanel)。
 
 `modal=true` なインスタンスが最前面なら、 矩形外のクリックも含めて全入力を独占するので、
-従来のモーダルダイアログと同じ「下を触れない」挙動になる。 非モーダルの常駐メニュー +
+「下を触れない」挙動になる。 非モーダルの常駐メニュー +
 背景のゲーム動作を併存させたいときは `startFlow` (= `modal=false`) を使う。
 
 ### ホストホットキー (ElementsDialog.registerHotKey)
@@ -1161,7 +988,7 @@ dlg.onKeyCapture = function(key, shift) { ... };   // 捕捉したキー
   `ssRepeat` 付きで届く** (無視するかは受け手が決める)。 Shift / Ctrl / Alt の
   単独押しも届く。
 - **左以外のマウスボタン** (右 / 中 / X) の押下も `VK_RBUTTON` 等で届く (右クリックで
-  取り消す等)。 左クリックは従来どおりウィジェットへ配送される。
+  取り消す等)。 左クリックはウィジェットへ配送される。
 - キーアップと文字入力 (`onKeyPress` / テキスト) は捕捉中は捨てる。
 - 捕捉したキーは、 他のインスタンスの「表示後に押下を見た VK」から外す。 キーを
   押したまま捕捉を終えて (ダイアログを閉じて) も、 背面の画面へリピートが漏れない。
@@ -1221,7 +1048,7 @@ OS キーボード) を使う環境では、 入力欄に入った手段が十�
 十字でフォーカスを動かすたびに入力欄の上でキーボードが開き、 ナビが止まるのを
 防ぐため。 マウス / タッチで押した、 またはホストの指定で入ったときは即座に出す。
 キーボードを閉じた直後の入力欄でも、 決定でもう一度出せる。 物理キーボードがある
-環境は従来どおり (text 入力を有効にするだけ)。
+環境では text 入力を有効にするだけ。
 
 **内蔵仮想キーボード**は英数 4 段 + SPACE / BS / DONE の Elements ダイアログで、
 `BuildVirtualKeyboardJson()` がレイアウトを組む。 押鍵は貯めずに**その場で入力先の
@@ -1230,19 +1057,17 @@ OS キーボード) を使う環境では、 入力欄に入った手段が十�
 同じ欄で出し直さない (`vk_dismissed_for` ラッチ。 focus が一度外れると解除)。
 
 - **前提**: `SDL_HasKeyboard()` が実態を返すこと。 各 video ドライバが
-  `SDL_AddKeyboard` / `SDL_RemoveKeyboard` を呼んでいる必要がある (NX / PS5 は対応済み)。
-- **PS5 の IME**: `SceImeDialog` は `ShowScreenKeyboard` ではなく `StartTextInput`
-  フック内にあるため SDL 標準の `AutoShowingScreenKeyboard()` ポリシーが効かない。
-  SDL3-playstation 側で物理キーボード接続時は開かないようガードしてある。
+  `SDL_AddKeyboard` / `SDL_RemoveKeyboard` を呼んでいる必要がある (家庭用機の SDL 移植は対応済み)。
+- **家庭用機の IME**: 機種によっては OS の文字入力ダイアログを `ShowScreenKeyboard` ではなく
+  `StartTextInput` から開くため、 SDL 標準の `AutoShowingScreenKeyboard()` ポリシーが効かない。
+  その機種の SDL 移植側で、 物理キーボード接続時は開かないようガードしてある。
 - **切替**: TJS の `ElementsDialog.virtualKeyboard` プロパティで実行時に変更できる。
   `"auto"` (既定 = 物理キーボードが無いときだけ) / `"always"` (常に出す。 テスト用。
   デスクトップでも出る) / `"never"` (出さず OS 側に任せる。 表示中なら閉じる)。
   初期値は環境変数 `KRKRZ_FORCE_VIRTUAL_KEYBOARD=1` なら `"always"`。
 - **既知の制限**: 大文字英数字のみ (v1)。 画面中央に出るため入力欄を覆うことがある。
-  (かつて `focus_by_id` (Agent.dialogFocus / `ElementsDialog.focus`) だけでは input_box が
-  編集状態にならず実クリックが必要だった問題は、 elements 側の
-  `descend_focus_first` 修正で解消済み — プログラム的 focus でもキャレット +
-  text 受理になる。)
+- プログラム的 focus (`Agent.dialogFocus` / `ElementsDialog.focus`) でも input_box は
+  キャレットが出て文字を受け付ける (実クリックは要らない)。
 
 ### IME の focus 追従 (WINVER)
 
@@ -1260,7 +1085,7 @@ OS キーボード) を使う環境では、 入力欄に入った手段が十�
 
 を行う。 対象ウィンドウは直近に入力を転送してきたもの (無ければメインウィンドウ)。
 
-- 確定文字は従来どおり `WM_CHAR` → `ForwardKeyPress` で届く。 変換中のキーは
+- 確定文字は `WM_CHAR` → `ForwardKeyPress` で届く。 変換中のキーは
   IME が食って `VK_PROCESSKEY` になるため、 ダイアログのホットキーとは衝突しない。
 - **握っている間はレイヤ側の `imeMode` 更新を保留する** (`TTVPWindowForm::SetImeOverride`
   / `ClearImeOverride`)。 保留しないと、 入力欄の編集中にレイヤのフォーカスが動いた
@@ -1274,12 +1099,10 @@ OS キーボード) を使う環境では、 入力欄に入った手段が十�
   自分で切ったときしか戻さないので、 誰も戻さない。 テキスト欄を編集している間だけ
   既定コンテキストを結び直し (`ImeContextForced`)、 解除時に元へ戻す。
   - **これは通常状態**。 `Layer.imeMode` の既定は `imDisable` で、 本体はこれを
-    入力コンテキストの切り離しで実現している (2026-09-28 から。 それ以前は
-    `ModeClose` に潰していて `imClose` と区別が無く、 代わりに windowEx プラグインの
-    `Window.resetImeContext(false)` が同じことをしていた)。 **ゲーム側は意図して
+    入力コンテキストの切り離しで実現している。 **ゲーム側は意図して
     切っている**ので、 ウィンドウごと結び直すのは筋が違い、 上のように「握っている
     間だけ結び直す」のが正しい。
-  - 実測 (2026-09-28): `imDisable` のレイヤに focus → `contextAttached=0` /
+  - 状態の例: `imDisable` のレイヤに focus → `contextAttached=0` /
     `disabledBySelf=1`。 そこから `input_box` へ focus → `overrideActive=1` /
     `contextForced=1` / `contextAttached=1` で編集できる。
 - **`Window.imeMode` の getter では確認できない**。 返るのは既定値 (`DefaultImeMode`)
@@ -1376,7 +1199,7 @@ class overlay_session {
 
 JSON / JSONC (コメント + 末尾カンマ) 対応。 要素タイプ・属性の全リストは [`external/elements/external/elements_modal/README.md`](../external/elements/external/elements_modal/README.md) を参照。 ダイアログ機構と密接に絡む特殊フィールド:
 
-- **`"size": [w, h]`** (top-level) — ダイアログの希望論理サイズ (上限)。 実際は content の自然サイズにフィット縮小される (上側余白対策、 [project_elements_dialog_size] 系)。
+- **`"size": [w, h]`** (top-level) — ダイアログの希望論理サイズ (上限)。 実際は content の自然サイズにフィット縮小される (上側余白対策)。
 - **`"align"`** + **`"margin"`** (top-level) — overlay 上での配置。 `align` は `"center"` (既定) / `"top"` / `"bottom"` / `"left"` / `"right"` と、 それらの組合せ `"top_left"` / `"top_right"` / `"bottom_left"` / `"bottom_right"` (文字列に `top`/`bottom`/`left`/`right` が含まれるかで縦横独立に判定)。 `margin` は非中央側のサーフェス端からの余白 px (既定 0)。 入力座標の補正 (overlay_session の last_rect) も同じ配置で行われるのでクリック判定はズレない。 全 overlay 経路 (showJson / showFlow / startFlow) で有効。 例: ゲーム画面左上にメニューを出す → `"align": "top_left", "margin": 24`。
 - **`"base"`** (top-level) — 配置 / 拡縮の基準領域。 `"window"` (既定) = ウィンドウ全面 / `"content"` = ゲーム画像の表示領域 (DestRect)。 字幕窓のようにゲーム画像へ追従させたいパネルは `"base": "content"` を指定する (上の「renderScale / 配置」節参照)。 widget 内の `base` (text_area の文字方向) とは別物。
 - **`"font_languages"`** (top-level) — 言語連動フォント置換表 (言語コード → `{map, fallback}`)。 表示言語に応じて widget の `"font"` 指定・theme 既定チェーンの family を差し替える。 `ElementsDialog.fontLanguages` プロパティと同じ表 (上の「フォント / pad アイコンのセットアップ」節参照)。 widget 明示 `"locale"` でパーツ単位の言語固定も可。 設計 = [FontEngine.md](FontEngine.md) 「言語連動フォント置換」節。
@@ -1449,7 +1272,7 @@ JSON / JSONC (コメント + 末尾カンマ) 対応。 要素タイプ・属性
 - **入力欄は十字で通過しても画面のキーボードを開かない**。 物理キーボードの無い機種
   (内蔵の仮想キーボード / Steam Deck・iOS の OS キーボード) では、 十字 / 方向キーで
   入力欄に入っただけならキーボードを出さず、 **決定 (A / Enter) で出す**。 マウス /
-  タッチで入力欄を押したとき、 `initial_focus` 等ホストの指定で入ったときは従来どおり
+  タッチで入力欄を押したとき、 `initial_focus` 等ホストの指定で入ったときは
   即座に出す (下の「テキスト入力とソフトキーボード」)。
 
 `ElementsPanel` (レイヤに載るパネル) も `keyDown` / `keyUp` が `VK_PAD*` をパッドとして
@@ -1469,13 +1292,13 @@ glyphware (`glyphware::layoutBlock`) へ下ろしたのに合わせ、Elements �
   `common/visual/elements/BlockTextBackend.cpp` が glyphware で実装し、
   `EnsureRuntimeInitialized` で `TVPInstallElementsBlockTextBackend()` が登録する。
   **バックエンドが決めるのは「どこで改行するか」「どこまで見せるか」だけ**で、
-  グリフ描画は従来どおり ThorVG (`tvg::Text`) が行う。
+  グリフ描画は通常の文字の描き手 (既定は glyphware のビットマップ) が行う。
 - フォント連鎖は widget のフォント鍵 (`font::file()` = 登録時の storage キー) を
   先頭に、theme families (Latin → CJK → Emoji の並び) を鍵へ引き直して繋ぐ。
-  ThorVG の per-codepoint フォールバックと同じ優先順になるので、計測と描画で
+  文字の描き手のフォールバックと同じ優先順になるので、計測と描画で
   使うフェイスがずれない。
 - **既存 `label` / `text_box` は一切変えていない** (差し替えると既存画面の改行
-  位置が動くため)。 使い分けは「従来互換 = `text_box` / 本体と揃える + 文字送り
+  位置が動くため)。 使い分けは「既存画面との互換 = `text_box` / 本体と揃える + 文字送り
   = `text_area`」。
 - 文字送りは `"count_var"`。 ホストが `setVar("sub_count", "12")` するだけで進み、
   **折返しは全文で確定してから count を適用する**のでリフローしない。 数える単位は
@@ -1501,9 +1324,8 @@ glyphware (`glyphware::layoutBlock`) へ下ろしたのに合わせ、Elements �
   A → `accept`、 X/Y → `focus_prev/next`、 LB/RB → `page_prev/next` (tab_view のタブ送り)、
   ホイール → `scroll_up/down`。 Enter / Tab / 矢印 / PageUp/Down キーはネイティブ経路が
   同じ意味を実装済み (identity のため登録対象外)。
-- **旧仕様との差分**: overlay の Esc は以前 `overlay_session` に hard-code されていたが、
-  現在は escape→cancel の組込バインド (force=true) 経由。 画面 JSON で差替や
-  `"action": "none"` による無効化ができる。 B ボタン・右クリックでも同様に閉じる。
+- overlay の Esc は escape→cancel の組込バインド (force=true) で、 画面 JSON で差替や
+  `"action": "none"` による無効化ができる。 B ボタン・右クリックも同じ。
 - **`"action": "none"`** = 該当入力を消費して何もしない (下層バインドとネイティブ
   フォールスルーも遮断)。 組込以外の action 名は `onAction("<action>", 名前)` で
   TJS へ通知される (画面横断 quick action の実装口)。
@@ -1523,8 +1345,8 @@ glyphware (`glyphware::layoutBlock`) へ下ろしたのに合わせ、Elements �
 ### cursor-warp ナビ (`"cursor_warp"`)
 
 `"input": { "cursor_warp": true }` (input_defaults.jsonc で全画面一括可) にすると、
-**キー/パッドでフォーカスが動いたとき実マウスカーソルがフォーカス先へ warp** し、
-カーソルは mcsTempHidden で一時非表示になる (実マウスを動かすと通常復帰)。
+**キー/パッドでフォーカスが動いたとき仮想カーソル位置がフォーカス先へ warp** し、
+実カーソルは動かさずに mcsTempHidden で一時非表示になる (実マウスを動かすと通常復帰)。
 カーソルがフォーカス widget に乗るため、 **hover の見た目 (hilite フレーム /
 hover 演出 / vars_on_focus) がキー操作のフォーカスに自然追従**する。 ホイールや
 トラッククリック等のマウス操作もフォーカス位置が対象になる。
@@ -1543,9 +1365,8 @@ hover 演出 / vars_on_focus) がキー操作のフォーカスに自然追従**
   カーソルが宣言した `initial_focus` を奪わない (hover の見た目は出たまま)。
 - 実装: session が `take_key_focus_move()` でワンショット通知 → manager が
   PaintOverlay 終端で present 変換の逆写像で layer 座標化し
-  `iTVPWindow::SetCursorPos` + `SetMouseCursorState(mcsTempHidden)`。
-  warp が生む合成 mouse move は期待座標一致で判別し、 カーソル再表示させず
-  session へは流す (= hover 更新)。 実マウスの move (座標不一致) で解除。
+  仮想カーソル位置 (`SetVirtualCursorPos`) + `SetMouseCursorState(mcsTempHidden)`。
+  OS のカーソルは動かさない ([VirtualCursor.md](VirtualCursor.md))。 実マウスの move で解除。
 
 ### SE フックと擬似 id (`onAction`)
 
@@ -1613,7 +1434,7 @@ dlg.showDict(%[
   `close_on_click: true` は JSON の `1` (number) になる。 このため
   elements_modal の bool フィールド読み取り (`json_layout.cpp` の
   `bool_field` / `truthy_field`) は **number の 0 / 非 0 も真偽値として受け
-  付ける** (JSON 文字列で書く場合は従来どおり true/false 推奨)。
+  付ける** (JSON 文字列で書く場合は true/false 推奨)。
 - **空文字キーが書けない**: TJS Dictionary は `""` キーを保持できないため、
   navigator の既定遷移 `"": "<exit>"` は Dictionary 形式では書けない。
   未定義 action のフォールバック (entry なら exit / 子画面なら pop) で足りる
@@ -1667,7 +1488,7 @@ lay.onMouseMove = function(x, y, f)    { panel.mouseMove(x, y, f); };
 | ホストホットキー表 / 仮想キーボード / モーダル結果 | 効く | 持たない |
 | z 順 | 常に最前面 | **レイヤツリー任せ** |
 
-共有するのは **プロセス全体のもの**だけ: ThorVG / フォントの初期化
+共有するのは **プロセス全体のもの**だけ: 描画とフォントの初期化
 (`EnsureRuntimeInitialized`)、 テーマ (`defaultFontFamily` / `focusRing` /
 pad テーマ)、 表示言語 (`ElementsDialog.language` の設定はパネルへも配られる)、
 `registerImage` の実行時画像ストア (`ElementsDialog.registerImage` → パネルも
@@ -1707,7 +1528,7 @@ layer->Update(updated 矩形)
 
 ### 画素形式とアルファ
 
-elements の canvas は ThorVG の Sw raster が `ColorSpace::ARGB8888`
+elements の canvas は ARGB8888
 (= **alpha-premultiplied**、 A,R,G,B の順) で出力する。 これは吉里吉里の
 レイヤのビットマップとまったく同じ画素形式なので、
 
@@ -1906,11 +1727,10 @@ dlg.startFlow("ui/menu/app.jsonc");   // 非ブロッキング、 戻り値 = �
 - **その場で動作させる (閉じない)** button は `close_on_click` 無し。 click すると
   `onAction` だけ発火し、 フローは現画面に留まる。 ホストはそこで背景サンプルを
   起動 (= メニュー出しっぱなしで背景動作)。
-- **別の非モーダル UI / modal の重ね出し** は R6 以降そのまま併存できる。 常駐メニュー
+- **別の非モーダル UI / modal の重ね出し** はそのまま併存できる。 常駐メニュー
   (`modal=false`) を出したまま `showModalOverlayJson` 等で `modal=true` を重ねると、
   modal が最前面で入力を独占し、 下の常駐メニューは描画だけ維持される。 modal を閉じれば
-  メニュー操作に戻る。 旧来は単一インスタンス制約のため `close()` → `dlg.active` 待ち →
-  遅延起動が必要だったが、 **その回避策はもう不要**。
+  メニュー操作に戻る。
 
 実例は `data/startup.tjs` の `FlowMenuDialog` / `MyWindow.openMenu` /
 `dispatchSample` と `data/ui/menu/*.json`。
@@ -1928,34 +1748,13 @@ if (mgr.IsHandlerActive(this)) {
 }
 ```
 
-R6 で複数インスタンスが並存できるようになったため、 `Close()` (引数なし = 最前面を閉じる)
+複数インスタンスが並存するので、 `Close()` (引数なし = 最前面を閉じる)
 ではなく **`Close(handler)`** で自分のインスタンスだけを対象にするのが要点。 `dlg.active`
 getter も `IsHandlerActive(this)` を返す。 ブロッキングモーダルの pump ループも
 `IsModalActive()` (= 何か 1 つでも) ではなく `IsHandlerActive(handler)` (= 自分のが閉じたか)
 で終了判定するので、 背景に非モーダル常駐 UI が居ても正しく抜けられる。
 
-## フェーズ状態
-
-| Phase | 内容 | 状態 |
-|---|---|---|
-| 1 | submodule で `external/elements` 追加 | 完了 |
-| 1.5 | Elements スタンドアロンビルド確認 | 完了 |
-| 2 | DialogManager 骨組み + DrawDevice インターセプト + Show() フック | 完了 |
-| 3 | SDL3 アダプタで MVP | 完了 |
-| 4 | OGL アダプタ追加 | 完了 |
-| 5 | WINVER `BasicDrawDevice` アダプタ (`tTVPD3D11DialogRenderer` + `iTVPD3D11DialogHost`) + WM_CHAR テキスト入力 + overlay-modal (nested Win32 pump) + フォント埋込 (resources.rc の `BINARY` 型を `register_font_buffer`) | 完了 |
-| 5b | 描画アダプタ提供口の汎用化 (`iTVPDialogRendererHost` + `dialogRendererHost` TJS プロパティ + tp_stub 公開)。 プラグイン / 差し替え DrawDevice 対応 | 完了 |
-| 6a | JSON レイアウト構築層 (krkrz JsonLayout) | 完了 |
-| 6b | TJS バインディング (`ElementsDialog.showJson` / `showFile` / `close` / `onAction`) | 完了 |
-| 6c | TJS `showModalJson` / `showModalFile` (独立 window + overlay 両モード) | 完了 |
-| 6d | `ElementsDialog.onAction` を showModal* でも発火 + `close_on_click` で閉じる ボタン明示 | 完了 |
-| 7  | UserConfig を Elements で実装 (SDL3 ビルド) | 完了 → 2026-10-12 にブラウザ UI へ置き換えて削除 ([UserConfig.md](UserConfig.md)) |
-| 7d | JsonLayout 要素拡張 / VT_String 編集 UI / plugin sidecar JSON 等 | UserConfig 分はブラウザ UI 側で対応済み。JsonLayout 要素拡張は未着手 |
-| 8  | navigator 複数画面フロー (`showFlow` / `showFlowScreens` + `onScreen` / `onScreenLeave`、 manifest/inline 両対応、 Storages 資材解決) | 完了 |
-| 8t | **画面切替エフェクト** (`effect: fade / universal` + `rule` / `vague`、 CPU 合成で全 DrawDevice 対応) + `ElementsDialog.close()` の exit 演出協調 | 完了 (SDL / WINVER 実機検証済) |
-| R6 | **複数インスタンス同時表示** (z-order インスタンスリスト + layer 単位テクスチャ + `modal` フラグ + ヒットテスト入力ルーティング + 素通し)。 非モーダル常駐 UI の並存 / modal の重ね出しが可能に | 完了 (描画・ロジック実装済、 GUI 実機での重ね操作検証は未) |
-
-## Phase 7d 拡張候補 (JsonLayout 要素)
+## JSON 要素の拡張候補
 
 汎用化想定の JSON UI 仕様メモを基に、 現実装に未対応のものを優先度順に挙げる。
 
@@ -1963,102 +1762,37 @@ getter も `IsHandlerActive(this)` を返す。 ブロッキングモーダル�
 |---|---|---|
 | レイアウト | `vtile_spaced` `htile_spaced`(spacing) / `deck` / `hgrid` `vgrid`(widths) | spaced は spacer で代替可能だが冗長 |
 | 配置 | `margin_left` `margin_top` / `halign` `valign`(align 値) / `fixed_size`(w/h 直指定、 現状は spacer 経由) / `max_size` | 中身に依らずサイズを縛りたいケース |
-| コントロール | `icon_button` / `radio_button`(group) / `slider`(init/min/max) / `text_box`(read_only) | radio group 管理と slider は仕組みが要 |
+| コントロール | `icon_button` | |
 | 装飾 | `pane`(title) (現状 `group` に集約済) / `rbox`(radius) / `frame` | pane と frame は実質 group で代用可 |
 | テキスト | `font_size` `font_color` `font_family` `font_weight` `font_slant` `text_align` / `icon` 名前マップ | label/button の表現力 |
-| 画像 | `image`(path/scale/fit) — krkrz Storage 経由 | 別系統 |
-| 値 API | id ベースの `get_text` / `set_text` / `get_bool` / `set_bool` / `get_value` / `enable` / `select` / `show` / `refresh` | 現状は `OnAction` 一方向のみ |
-| 色形式 | `"#RGB"` `"#RRGGBB"` `"#RRGGBBAA"` / 名前色対応 | 現状は `[r,g,b,a]` 配列のみ |
-| 拡張 | plugin sidecar JSON 自動 scan (UserConfig 拡張) | ブラウザ UI 側で対応済み (`TVPMergeAllPluginCommandDesc`) |
+| 拡張 | plugin sidecar JSON 自動 scan (UserConfig 拡張) | 設定画面 (`-userconf`) で対応済み (`TVPMergeAllPluginCommandDesc`) |
 
-## 終了処理 — ThorVG を畳む (対処済み)
+## 終了処理
 
-**症状**: プロセス終了時に、実行するたび落ちたり落ちなかったりする。
-全部書き出し終わった**後**の終了処理なのでデータ的な実害は無く、
-表に出るのは「終了時に落ちる」「終了コードが非 0」だけ。
-
-elements_console 側で先に顕在化 (修正前 8/64 で再現)。吉里吉里にも
-**同じ形が成立していた**ので、engine 側でも対処した。
-
-### 仕組み
-
-1. Elements のラベル等が ThorVG の Text でテキストを描く → フォントローダが
-   ThorVG の**名前空間スコープ static** `_activeLoaders` に載る
-   (`external/thorvg/src/renderer/tvgLoader.cpp`)
-2. このリストを空にするのは `LoaderMgr::term()` だけで、それは
-   `tvg::Initializer::term()` の中にしかない
-3. term を呼ばない → **リストに載ったままプロセス終了**
-4. フォントマネージャは**関数内 static** (フォント初回使用時に構築 → 登録が
-   遅い → **破棄は早い**)、`_activeLoaders` は起動時に構築 (**破棄は遅い**)。
-   つまりマネージャの方が先に死ぬ
-5. atexit で `~Inlist` → `~<Font>Loader` → `close()` → 破棄済みマネージャの
-   `retire()`
-
-**順序は決定的**で、確率的なのは「そのアドレスがまだ読めるか」だけ。
-ヒープが撹拌されるほど落ちやすく、絵の少ない画面では落ちずに済んでいた。
-
-吉里吉里は `TVG_LOADER_GW` (glyphware ホストブリッジ) ビルドなので、
-登場人物は `FtLoader` / `FtFontManager` ではなく `GwLoader` /
-`GwFontManager` になるが、**構造は同一**
-(`GwFontManager::instance()` は関数内 static、`GwLoader::close()` が
-`retire()` を呼ぶ、`GwLoader` の型は `FileType::Ttf`)。
-
-### 吉里吉里が該当する条件は揃っていた
-
-- **CRT の atexit を通って終了する**。WINVER は `ExitProcess` を
-  コメントアウトして `main` から return (`win32/environ/Application.cpp`)、
-  SDL は `SDL3Application::Exit()` が `std::exit()`。どちらも静的
-  デストラクタが走る
-- **`elements_modal::shutdown()` を呼んでいなかった** → `Initializer::term()`
-  に到達しない → `LoaderMgr::term()` も走らない
-
-### 対処 (実装済み)
-
-`tTVPElementsDialogManager::ShutdownRuntime()` を新設し、
-`TVPSystemUninit()` の AtExit (`TVP_ATEXIT_PRI_SHUTDOWN`) から呼ぶ
-(`ElementsDialogManager.cpp`)。
+`tTVPElementsDialogManager::ShutdownRuntime()` を `TVPSystemUninit()` の AtExit
+(`TVP_ATEXIT_PRI_SHUTDOWN`) から呼ぶ (`ElementsDialogManager.cpp`)。
 
 ```
 ForceClose();                 // view / canvas を全部畳む
-elements_modal::shutdown();   // → tvg::Initializer::term()
+elements_modal::shutdown();   // 描画とフォントのランタイムを畳む
 ```
 
-**順序が肝**。view / canvas が 1 つでも生きていると `SwRenderer::term()` が
-「まだ canvas がある」と弾き、`Initializer::term()` は `LoaderMgr::term()` の
-手前で早期 return する (戻り値 `InsufficientCondition`)。
+- **順序が肝**。 view / canvas が残っているとランタイムを畳めない (ThorVG 入りの
+  ビルドでは `tvg::Initializer::term()` が早期 return し、 フォントローダが
+  静的破棄の順で壊れたマネージャを触って終了時に落ちる)
+- AtExit は優先度の**昇順**に実行される (`SysInitIntf.cpp` の `TVPCauseAtExit`) ので、
+  `SHUTDOWN` (100) はフォントラスタライザ等の解放 (`RELEASE` = 1000) より前。
+  `TVPUninitScriptEngine()` はその前に走るので、 この時点で `ElementsDialog` /
+  `ElementsPanel` の TJS オブジェクトは解放済み
+- 一度も Elements を使っていないプロセスでは manager を作らずに素通りする
+  (`EnsureRuntimeInitialized` が立てるフラグで判定)
+- WINVER も SDL も CRT の atexit を通って終了する (静的デストラクタが走る) ので、
+  この順序は省けない
 
-AtExit の優先度は**昇順**に実行される (`SysInitIntf.cpp` の
-`TVPCauseAtExit`。コメントの "descending" は誤り) ので、`SHUTDOWN` (100) は
-フォントラスタライザ等の解放 (`RELEASE` = 1000) より前になる。また
-`TVPUninitScriptEngine()` は `TVPCauseAtExit()` より先に走るので、この時点で
-`ElementsDialog` / `ElementsPanel` の TJS オブジェクトは解放済み。
-
-一度も Elements を使っていないプロセスでは manager 自体を作らずに素通りする
-(`EnsureRuntimeInitialized` が立てるフラグで判定)。
-
-### elements 側の前提
-
-これが効くのは elements `47871878` 以降。それ以前は測定用 scratch canvas が
-関数内 static で ThorVG の canvas を握っており、上記の早期 return が起きるため
-**呼んでも無駄だった**。`47871878` で scratch を明示的に手放すようにしてある
-(アトラスの pixmap キャッシュも同様に term の前に解放)。
-
-### 参考
-
-- 調査と修正の経緯: elements `47871878` のコミットメッセージ
-- 再現の取り方: デバッガ下では再現しない (デバッグヒープだと解放済み領域が
-  まだ読めてしまう)。`_NO_DEBUG_HEAP=1` + `cdb -hd` でスタックが取れる
+不具合の調査の記録は [ElementsRenderingHistory.md](ElementsRenderingHistory.md) 付録 B。
 
 ## 残課題
 
 - `selection_menu` でドロップダウン選択後にフォーカスが下のボタンに戻ってしまう (Elements 側)
-- 一部 widget で文字が重なる挙動 (font metrics 起因の可能性、 [feedback_elements_font_init_order] とも関係)
-- DPI 全体仕様再検討 ([project_dialog_dpi_spec_rework] 参照)
-- ~~WINVER: DPI スケーリングの異なるモニター間へ window を移動すると DestRect がオフセット~~
-  → **修正済** (`SetDrawDeviceDestRect` の windowed 分岐で layer×zoom を実クライアントへ letterbox
-  フィット。 `doc/D3D11Migration.md` 参照)。
-- ~~WINVER: 独立 OS ウィンドウ modal の本実装~~ → **実装済** (`TVPRunElementsModalWindow`、 上記参照)。
-- ~~WINVER: Agent 駆動 API~~ → **対応済** (`common/environ/AgentControlIntf.cpp` + `AgentInput` seam)。
-- ~~起動時 UserConfig UI (`-userconf`) の WINVER / SDL の統一~~ → 2026-10-12 に両方ともブラウザ UI
-  (appserve) へ置き換え、Win32 版 (`ConfigFormUnit.cpp`) と Elements 版 (`SDLElementsUserConfig.cpp`) は
-  削除 ([UserConfig.md](UserConfig.md))。
+- 一部 widget で文字が重なる挙動 (font metrics 起因の可能性)
+- DPI 全体仕様再検討

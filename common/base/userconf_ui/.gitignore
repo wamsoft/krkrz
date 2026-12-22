@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.pocket/
+bun.lock
+host/export/pocket_profile.rs
+host/export/pocket.host.json
+!data/

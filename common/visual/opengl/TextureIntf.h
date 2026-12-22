@@ -54,6 +54,8 @@ public:
 
 	void CopyBitmap( tjs_int left, tjs_int top, const class tTVPBaseBitmap* bitmap, const tTVPRect& srcRect );
 	void CopyBitmap( const class tTVPBaseBitmap* bitmap );
+	//! 32bit のビットマップから RGBA のテクスチャを作る (TJS オブジェクトを持たない内部用。Canvas.drawText の文字など)
+	void LoadFromBitmap( const class tTVPBaseBitmap* bitmap );
 
 	void CopyTexture(GLTexture *src);
 

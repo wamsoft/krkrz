@@ -31,7 +31,7 @@ Elements overlay (Dialog) の描画コストを、更新パターン別のシナ
 ■ 自動計測モード (-benchauto)
 
   krkrz64.exe src/core/data/elements_bench -benchauto
-  (NX: make run RUNOPT="... -benchauto" 等、アプリ引数に付ける)
+  (家庭用機ではアプリの起動引数に付ける)
 
   入力なしで scenario 1/3/4/5/6 × renderCache ON/OFF を各 3 秒計測し、
   結果を "@bench cache=.. partial=.. scen=.. parts=.. fps=.. r_s=..

@@ -61,5 +61,11 @@ extern void TVPFireOnApplicationTerminating();
 extern tjs_int TVPGetOSBits();
 extern void TVPFireOnJoypadChange(int no, const tjs_char *name);
 
+// 端末の「戻る」キー (Android の戻るボタン / 戻るジェスチャ = SDLK_AC_BACK) を
+// VK_ESCAPE として渡すか (真、既定) / VK_BROWSER_BACK として渡すか (偽)。
+// 起動オプション -backkey=escape|back、 System.backKeyAsEscape で切り替える。
+extern bool TVPGetBackKeyAsEscape();
+extern void TVPSetBackKeyAsEscape(bool b);
+
 //---------------------------------------------------------------------------
 #endif

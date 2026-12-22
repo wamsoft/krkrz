@@ -75,6 +75,9 @@ SSOT はここ (src/core/data/demolib)。umbrella (krkrz_dev) の data/ 直下�
   "input": {"arrow_focus_nav": true} を足すので、十字でフォーカスを動かし A で押せる
   (マウスの無い機種向け)。パネルを出したまま方向キー / 十字をシーンで使うときは、
   そのパネルの辞書に input : %[ arrow_focus_nav : false ] を書いて外す (a11y が実例)。
+  配置は withContentBase() が "base": "content" を足してゲーム画面基準にする
+  (縦横比の違う画面でパネルが黒帯へ出ない)。ウィンドウ全面を基準にしたいパネルは
+  辞書に base : "window" を書く。
 
   重要: デモの描画は必ず DemoWindow.stage (とその子レイヤ) に対して行う。
   primary レイヤへの直接 drawText と primary 直下の ltAlpha レイヤは、

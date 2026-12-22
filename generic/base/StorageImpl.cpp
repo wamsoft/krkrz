@@ -428,7 +428,7 @@ ttstr TVPGetAppPath()
 //---------------------------------------------------------------------------
 ttstr TVPGetResourcePath()
 {
-	// Application 実装 (SDL3 / Android / NX 等) が持つ既定リソースパス。
+	// Application 実装 (SDL3 / Android / 家庭用機等) が持つ既定リソースパス。
 	// desktop = "resource://./" / wasm = "file://./resource/" のように変わる。
 	return ttstr(Application->ResourcePath().c_str());
 }
@@ -599,6 +599,34 @@ retry:
 
 
 
+#if !defined(_WIN32)
+//---------------------------------------------------------------------------
+// dir 直下から name を大小文字を無視して探す (見つかれば found にフルパス)
+//   Windows はファイル名の大小文字を区別しないので、ゲーム側の
+//   Plugins.link("savestruct.dll") が saveStruct.dll にも当たる。Linux 等でも
+//   同じ見え方にするため、完全一致が無いときの最後の手段として使う。
+//---------------------------------------------------------------------------
+static bool TVPFindLocalFileIgnoreCase(const ttstr &dir, const ttstr &name, ttstr &found)
+{
+	if(dir.IsEmpty() || name.IsEmpty()) return false;
+	InitLocalFileSystem();
+	ttstr want(name);
+	want.ToLowerCase();
+	bool hit = false;
+	try {
+		LocalFileSystem->GetListAt(dir.c_str(), [&](const tjs_char *fn, bool isDir) {
+			if(hit || isDir || fn == nullptr) return;
+			ttstr cand(fn);
+			ttstr low(cand);
+			low.ToLowerCase();
+			if(low == want) { found = dir + cand; hit = true; }
+		}, false);
+	} catch(...) {
+		return false;
+	}
+	return hit;
+}
+#endif
 //---------------------------------------------------------------------------
 // tTVPPluginHolder
 //---------------------------------------------------------------------------
@@ -631,6 +659,13 @@ tTVPPluginHolder::tTVPPluginHolder(const ttstr &aname)
 		LocalPath = pname;
 		return;
 	}
+
+#if !defined(_WIN32)
+	// [2026-11-20] 完全一致が無ければ大小文字を無視して探す (Windows と同じ見え方)。
+	//   例: Plugins.link("savestruct.dll") → plugin/libsaveStruct.so
+	if(TVPFindLocalFileIgnoreCase(Application->AppPath(), aname, LocalPath)) return;
+	if(TVPFindLocalFileIgnoreCase(Application->PluginPath(), aname, LocalPath)) return;
+#endif
 }
 //---------------------------------------------------------------------------
 tTVPPluginHolder::~tTVPPluginHolder()

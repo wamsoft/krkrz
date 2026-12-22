@@ -1,10 +1,4 @@
-## ƒrƒ‹ƒh•û–@
+# å‹•ç”»å†ç”Ÿ (WINVER)
 
-DirectShow ‚Ì baseclasses ‚ª•K—v‚Å‚·B
-baseclasses ‚ğ src/core/external/baseclasses ‚É”z’u‚µ‚ÄAƒrƒ‹ƒh‚µ‚Ä‚­‚¾‚³‚¢B
-
-
-## note:
-
-asyncio.* and asyncrdr.* are part of the OS supplied libraries, not covered by kirikiri's license.
-
+WebM ã¯ external/movie-playerã€MPEG-1 ã¯ external/pl_mpegã€MP4 / WMV ãªã©ã¯ Media Foundation ã§å†ç”Ÿã™ã‚‹ã€‚
+å¤–éƒ¨ã®è¿½åŠ ãƒ©ã‚¤ãƒ–ãƒ©ãƒªã¯è¦ã‚‰ãªã„ã€‚ä»•çµ„ã¿ã¨çµŒç·¯ã¯ [doc/MovieMFMigration.md](../../doc/MovieMFMigration.md)ã€‚

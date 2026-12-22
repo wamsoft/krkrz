@@ -424,6 +424,8 @@ bool tTVPEGLContext::Initialize()
 		Destroy();
 		return false;
 	}
+	mShareGroup = TVPGLNewShareGroup();
+	TVPGLSetShareGroup( mShareGroup );
 	mSwapInterval = mMinSwapInterval;
 	eglSwapInterval( mDisplay, mSwapInterval );	// V-sync wait?
 
@@ -503,6 +505,7 @@ void tTVPEGLContext::MakeCurrent()
 {
 	if( mSurface != EGL_NO_SURFACE && mContext != EGL_NO_CONTEXT ) {
 		eglMakeCurrent( mDisplay, mSurface, mSurface, mContext );
+		TVPGLSetShareGroup( mShareGroup );
 	}
 	}
 

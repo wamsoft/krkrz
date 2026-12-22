@@ -8,6 +8,8 @@
 #include "GLVideoPresenter.h"   // iTVPGLVideoPresenter / iTVPGLVideoPresenterHost
 #include "EventIntf.h"   // tTVPRepeatedExceptionGuard
 #include "OGLViewportBackground.h"
+#include "ScreenCoverGL.h"
+#include "ScreenCover.h"
 #include <functional>
 #include <mutex>
 #include <memory>
@@ -20,6 +22,7 @@
 //! @brief	OpelGL のテクスチャに描画する想定の DrawDevice
 //---------------------------------------------------------------------------
 class tTVPOGLDrawDevice : public tTVPDrawDevice
+	, public iTVPScreenCoverDevice     // 静止画のスクリーンカバー
 #ifdef __GENERIC__
 	, public iTVPGLVideoPresenterHost   // overlay 動画を pull 型で受ける登録口 (GENERIC のみ)
 #endif
@@ -54,7 +57,7 @@ class tTVPOGLDrawDevice : public tTVPDrawDevice
 
 	GLfloat _position[8];
 	//! GL の実フレームバッファサイズ (glViewport / 読み戻しの基準)。
-	//! 常にフルスクリーンの環境 (PS5 等) では、 ウィンドウの inner サイズ
+	//! 常にフルスクリーンの環境 (一部の家庭用機等) では、 ウィンドウの inner サイズ
 	//! (= DestRect の座標系) と一致しない。
 	int SurfaceWidth;
 	int SurfaceHeight;
@@ -197,6 +200,15 @@ private:
 	std::unique_ptr<tTVPOGLDialogRenderer> DialogRenderer;
 public:
 #endif
+private:
+	// スクリーンカバー (Elements の有無に関係なく使う)
+	tTVPScreenCoverGL ScreenCoverGL; //!< スクリーンカバーの描画 (GL コンテキストに属する)
+	bool SnapshotPass = false; //!< 静止画を撮るための描画中 (Show が覆い以降を描かずに戻る)
+	bool SnapshotOK = false;
+
+public:
+	//! iTVPScreenCoverDevice: 今の画面を 1 フレーム描いて静止画として写す
+	bool CaptureScreenCoverSnapshot() override;
 };
 //---------------------------------------------------------------------------
 

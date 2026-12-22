@@ -345,6 +345,15 @@ public:
 				SamplesToSkip -= skip_here;
 			}
 			int usable = frame_samples - skip_here;
+			// 終端トリミング (RFC 7845 §4.4): 最終ページの granule_pos より後ろは
+			// エンコーダが詰めた埋め草なので出さない。これをしないと末尾に数 ms の
+			// 余分な音が付き、ファイル全体をループさせたときつなぎ目に隙間が入る
+			if (op.e_o_s && op.granulepos >= 0) {
+				tjs_int64 remain = (tjs_int64)op.granulepos - (tjs_int64)Head.pre_skip
+				                 - (tjs_int64)SamplesProduced;
+				if (remain < 0) remain = 0;
+				if (usable > remain) usable = (int)remain;
+			}
 			SamplesProduced += (tjs_uint64)usable;
 
 			// 出力 + leftover 振り分け
@@ -644,6 +653,10 @@ private:
 		// ただし pre_skip 分のオフセットがある (RFC 7845 §4: granule_pos には
 		// pre_skip が含まれる)。
 		tjs_int64 target_g = (tjs_int64)target_pcm + (tjs_int64)Head.pre_skip;
+		// 頭出し直後のデコーダは状態が落ち着かないので、目標の 80ms 以上手前の
+		// ページから読み始めて、そこまでの音は捨てる (RFC 7845 §4.6 の pre-roll)
+		const tjs_int64 kPreRoll = 3840;
+		tjs_int64 search_g = target_g - kPreRoll;
 
 		tjs_uint64 lo = 0, hi = StreamSize;
 		const tjs_uint64 kBlock = 65536;
@@ -669,13 +682,23 @@ private:
 				lo = mid + kBlock;
 				continue;
 			}
-			if (g < target_g) {
+			if (g < search_g) {
 				lo = mid;
 				best_pos = mid;
 				best_g   = g;
 			} else {
 				hi = mid;
 			}
+		}
+
+		// SamplesProduced は「次に出すサンプルのリンク内位置」。出力は target から始まる
+		if (best_g <= 0) {
+			// 目標が先頭付近 (またはページが見つからない): 頭から読み流して捨てる。
+			// granule 0 のページはヘッダなので、そこから読み始めてはいけない
+			if (!RewindToStart()) return false;
+			SamplesToSkip   = target_g;  // pre_skip 込み
+			SamplesProduced = target_pcm;
+			return true;
 		}
 
 		// 収束後、best_pos から linear に decode して target サンプルに当たるまで進む
@@ -694,15 +717,25 @@ private:
 				break;
 			}
 		}
+		tjs_int64 reached_g = ogg_page_granulepos(&og);
+		if (reached_g <= 0 || reached_g > target_g) {
+			// 探索で見たページと違う (起こらないはずだが念のため頭から)
+			if (!RewindToStart()) return false;
+			SamplesToSkip   = target_g;
+			SamplesProduced = target_pcm;
+			return true;
+		}
+		// このページの granule_pos は「ページ内で完結する最後のパケットの終わり」。
+		// ページ内で完結するパケットはそれより前の音なので捨てる。次ページへ
+		// またがるパケットは libogg が持ち越し、reached_g から始まる音になる
+		{
+			ogg_packet op;
+			while (ogg_stream_packetout(&Stream0, &op) != 0) {}
+		}
 
 		// linear 再生で目標サンプルまでスキップ
-		tjs_int64 reached_g = (best_g >= 0) ? best_g : 0;
-		tjs_int64 remain = target_g - reached_g;
-		if (remain < 0) remain = 0;
-		SamplesToSkip = remain;
-		SamplesProduced = (tjs_uint64)reached_g - (tjs_int64)Head.pre_skip > 0
-		                ? (tjs_uint64)((tjs_int64)reached_g - (tjs_int64)Head.pre_skip)
-		                : 0;
+		SamplesToSkip   = target_g - reached_g;
+		SamplesProduced = target_pcm;
 		LeftoverFloat.clear();
 		LeftoverInt.clear();
 		// デコーダ内部状態もリセット (前後の packet がつながらないため)

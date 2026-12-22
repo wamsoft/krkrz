@@ -27,6 +27,7 @@ private:
 	bool mMultisample;
 
 	int mRefCount;
+	unsigned int mShareGroup = 0;   // コンテキストごと (互いに共有しない)
 
 	void Destroy();
 

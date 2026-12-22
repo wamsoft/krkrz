@@ -237,9 +237,7 @@ int APIENTRY wWinMain( _In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstanc
 	        TVPLogLevel logLevel = TVPLOG_LEVEL_DEBUG;
 #endif
 			// -loglevel=<level> を大文字小文字どちらでも受付。
-			// (NDEBUG ビルドでは TVPLOG_LEVEL=INFO 固定で TVPLOG_DEBUG マクロが
-			//  no-op に展開されるため、実行時 DEBUG 化しても DEBUG ログは出ない。
-			//  Debug ビルドか cmake -DTVPLOG_LEVEL=1 が必要)
+			// (VERBOSE のログは既定ではコンパイル時に外れる)
 			const char* logLevelArg = "-loglevel=";
 			auto eq_icmp = [](const char *a, const char *b) {
 				for (; *a && *b; ++a, ++b) {
@@ -455,7 +453,7 @@ bool tTVPApplication::StartApplication( int argc, tjs_char* argv[] ) {
 		Initialize();
 
 		if(TVPCheckPrintDataPath()) return true;
-		if(TVPExecuteUserConfig()) return true;   // -userconf: ブラウザで設定画面 (UserConfig.h)
+		if(TVPExecuteUserConfig()) return true;   // -userconf: 設定画面 (UserConfig.h)
 		
 		image_load_thread_ = new tTVPAsyncImageLoader();
 		file_cache_thread_ = new tTVPStorageCacheThread();
@@ -506,6 +504,15 @@ bool tTVPApplication::StartApplication( int argc, tjs_char* argv[] ) {
 			// image_load_thread_->ExitRequest();
 			delete image_load_thread_;
 			image_load_thread_ = NULL;
+		} catch(...) {
+			// ignore errors
+		}
+		try {
+			// ファイルキャッシュのスレッドも終了処理 (アロケータやストレージ系の
+			// 後片付け) より先に止める。以前は破棄しておらず、終了処理の最中も
+			// 読込みを続けうる状態だった
+			delete file_cache_thread_;
+			file_cache_thread_ = NULL;
 		} catch(...) {
 			// ignore errors
 		}

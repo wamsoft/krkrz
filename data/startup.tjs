@@ -14,7 +14,7 @@
 //  (Scripts.execStorage("coretest_legacy.tjs") で手動起動可)。
 // ======================================================================
 // -benchauto: Elements 負荷の自動計測モード。ギャラリーを経由せず
-// elements_bench を直接起動する (パッケージ版 NX 等、起動引数だけで
+// elements_bench を直接起動する (パッケージ版家庭用機等、起動引数だけで
 // 無操作計測を回すための入り口。結果は "@bench ..." ログ行)。
 // -uploadauto: 画面転送コスト (System.renderStats) の自動計測モード。
 // 同じくギャラリーを経由せず upload_bench を直接起動する ("@upload ..." 行)。

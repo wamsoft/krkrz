@@ -52,12 +52,14 @@
 #include "ThreadIntf.h"             // TVPDrawStatsLogEnabled
 #include "StorageCache.h"           // TVPGetStorageCacheCount
 #include "GraphicsLoaderIntf.h"     // TVPGetGraphicCacheCount
+#include "AboutPage.h"              // TVPShowAboutPage (System.showVersion)
 
 #if !defined(_WIN32)
 #include "VirtualKey.h"
 #endif
 
 extern bool TVPAddFontToFreeType( const ttstr& storage, std::vector<tjs_string>* faces );
+extern ttstr TVPGetLicenseString();
 
 //---------------------------------------------------------------------------
 static ttstr TVPAppTitle;
@@ -140,7 +142,7 @@ ttstr TVPGetPlatformTag()
 // TVPGetSystemLanguage
 //   本体 (OS / ハード) の表示言語を BCP-47 で返す。 取得できなければ空文字。
 //   機種ごとの取得手段は Application 派生クラス側 (SDL3 既定 =
-//   SDL_GetPreferredLocales / NX = nn::oe / PS5 = sceSystemServiceParam)。
+//   SDL_GetPreferredLocales、 家庭用機は各機の API)。
 //---------------------------------------------------------------------------
 ttstr TVPGetSystemLanguage()
 {
@@ -713,7 +715,7 @@ TJS_END_NATIVE_STATIC_METHOD_DECL_OUTER(/*object to register*/cls,
 	/*func. name*/setPadOverlay)
 //----------------------------------------------------------------------
 // KRKRZ_DRAW_STATS=ON ビルド + memoverlay 有効時、500ms ごとに DrawThreadPool
-// 利用統計を log に書き出す。実機 (Switch 等) でリアルタイム表示が速く流れて
+// 利用統計を log に書き出す。実機 (家庭用機など) でリアルタイム表示が速く流れて
 // 読めないとき用。引数なしで toggle、bool 引数で明示制御。OFF ビルドや
 // memoverlay 無効時は呼んでも実害はないが log は出ない。
 TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/setDrawStatsLog)
@@ -828,6 +830,16 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/nullpo)
 }
 TJS_END_NATIVE_STATIC_METHOD_DECL_OUTER(/*object to register*/cls,
 	/*func. name*/nullpo)
+//----------------------------------------------------------------------
+TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/showVersion)
+{
+	// バージョン情報の画面を開く (AboutPage.h)。WINVER と違い
+	// 開いたらすぐ戻り、ゲームは止まらない
+	TVPShowAboutPage();
+	return TJS_S_OK;
+}
+TJS_END_NATIVE_STATIC_METHOD_DECL_OUTER(/*object to register*/cls,
+	/*func. name*/showVersion)
 //---------------------------------------------------------------------------
 
 //----------------------------------------------------------------------
@@ -847,6 +859,19 @@ TJS_BEGIN_NATIVE_PROP_DECL(exePath)
 	TJS_DENY_NATIVE_PROP_SETTER
 }
 TJS_END_NATIVE_STATIC_PROP_DECL_OUTER(cls, exePath)
+//----------------------------------------------------------------------
+TJS_BEGIN_NATIVE_PROP_DECL(licenseText)
+{
+	TJS_BEGIN_NATIVE_PROP_GETTER
+	{
+		*result = TVPGetLicenseString();
+		return TJS_S_OK;
+	}
+	TJS_END_NATIVE_PROP_GETTER
+
+	TJS_DENY_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_STATIC_PROP_DECL_OUTER(cls, licenseText)
 //----------------------------------------------------------------------
 // エンジン組み込みリソースの置き場 (末尾 '/' 付き)。
 // desktop = "resource://./" / wasm = "file://./resource/" のように

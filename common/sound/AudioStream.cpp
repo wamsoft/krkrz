@@ -406,7 +406,7 @@ class MiniAudioStream : public iTVPAudioStream {
 	// HW decoder が起動冒頭に realtime 以上で burst して数百チャンク級まで一時的
 	// に積まれる。取りこぼすと再生せずに release してしまい音が虫食いになるので、
 	// 1 entry ~32B × 1024 = 32KB と十分大きな容量を確保する。N は 2 のべき乗。
-	// 64 だと NX 版で確認したのと同等の overflow が再現する。
+	// 64 だと家庭用機版で確認したのと同等の overflow が再現する。
 	static const size_t RING_CAPACITY = 1024;
 
 	struct DataBuffer {

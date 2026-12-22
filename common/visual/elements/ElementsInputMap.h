@@ -117,7 +117,7 @@ inline vk_routing RouteVk(tjs_uint vk)
 		case 0x1C3: return as_pad(pb::y);          // VK_PAD4  (Y)
 		case 0x1C4: return as_pad(pb::lb);         // VK_PAD5  (LB)
 		case 0x1C5: return as_pad(pb::rb);         // VK_PAD6  (RB)
-		// トリガ (Switch の ZL/ZR、 PS5 の L2/R2)。 elements 側は
+		// トリガ (ZL/ZR、 L2/R2)。 elements 側は
 		// lt_click / rt_click ("l2" / "r2") で受ける。
 		case 0x1C6: return as_pad(pb::lt_click);   // VK_PAD7  (LT/ZL/L2)
 		case 0x1C7: return as_pad(pb::rt_click);   // VK_PAD8  (RT/ZR/R2)

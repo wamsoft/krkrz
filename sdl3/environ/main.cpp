@@ -5,6 +5,9 @@
 #include "SysInitIntf.h"
 #include "SystemIntf.h"
 #include "LicenseIntf.h"     // TVPCheckPrintLicense (-license)
+#include "SysInitImpl.h"     // TVPCheckPrintDataPath (-printdatapath)
+#include "../base/PocketScreenWindow.h"   // ゲーム中に開く本体の画面
+#include "AboutPage.h"       // TVPCheckAboutPage (-about)
 #ifdef KRKRZ_USE_REPL
 #include "REPL.h"
 #endif
@@ -16,6 +19,7 @@
 #include "WinConsole.h"
 #include "GlobalAllocStats.h"   // SDL_SetMemoryFunctions wrapper の入口
 #include "app.h"
+#include "BootError.h"   // 起動失敗の報告 / -boottest
 
 #include "UserConfig.h"   // -userconf (Elements の有無に関係なく使う)
 
@@ -327,6 +331,27 @@ extern void DoneStorageSystem();
 // 機種別グローバル初期化処理（実体は各プラットフォーム別の app ファイルで定義）
 extern void TVPAppInit(int argc, char *argv[]);
 
+//---------------------------------------------------------------------------
+// SDL_Init に失敗したときだけ、 起動失敗の表示を利用者の言語で出すために
+// メッセージ資材をその場で読む。 普段はアプリ本体の準備 (TVPStartup →
+// InitArgs → InitPath) とメッセージの読込みを SDL_Init の後で行うが、
+// どれも SDL の初期化を必要としないので、 ここで先に走らせても表示には
+// 足りる。 起動はこのあと打ち切るので、 作ったアプリ本体は片付けない
+// (appstate には渡さないので SDL_AppQuit も触らない)。
+// 途中で失敗したら何もしない (BootError が日英並記の文で出す)。
+//---------------------------------------------------------------------------
+static void TVPLoadMessagesForBootFailure(int argc, char *argv[])
+{
+	try {
+		TVPStartup();
+		SDL3Application *app = GetSDL3Application();
+		app->InitArgs(argc, argv);
+		if (!app->InitPath()) return;
+		app->LoadMessageResource();
+	} catch (...) {
+	}
+}
+
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
 #ifdef KRKRZ_SDLMEMORY_STAT
@@ -337,7 +362,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     // が一部あっても crash はしない。
     //
     // KRKRZ_SDLMEMORY_STAT=OFF (デフォルト) では SDL のデフォルトアロケータを
-    // そのまま使う。NX 等で SDL_SetMemoryFunctions が動作しない/問題を起こす
+    // そのまま使う。家庭用機等で SDL_SetMemoryFunctions が動作しない/問題を起こす
     // 環境への対応。
     SDL_SetMemoryFunctions(&TVPGlobalAllocStats::SdlMalloc,
                            &TVPGlobalAllocStats::SdlCalloc,
@@ -361,11 +386,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
         TVPLogLevel logLevel = TVPLOG_LEVEL_DEBUG;
 #endif
         // -loglevel=<level> をパース。値は大文字小文字どちらでも受け付ける。
-        // 注意: NDEBUG ビルドではコンパイル時 TVPLOG_LEVEL=INFO で固定され、
-        // TVPLOG_DEBUG() マクロが no-op に展開されるため、実行時に
-        // logLevel を DEBUG にしても DEBUG ログは出ない。
-        // DEBUG ログを出すには Debug ビルドにするか、cmake 構成時に
-        // -DTVPLOG_LEVEL=1 (=DEBUG) を渡してビルドする必要がある。
+        // VERBOSE のログは既定ではコンパイル時に外れる (LogIntf.h の TVPLOG_LEVEL)。
         const char *prefix = "-loglevel=";
         const size_t prefix_len = strlen(prefix); // 10
         auto eq_icmp = [](const char *a, const char *b) {
@@ -396,6 +417,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     }
 #endif
 
+    // -boottest=<stage> の読み取り。 SDL_Init より前に効かせる必要があるので
+    // argv を直接見る (.cf からは読めない)。
+    TVPParseBootTestArg(argc, argv);
+
     // 各機種別のグローバル初期化処理を呼び出す SDL_Init より前のタイミング
     TVPAppInit(argc, argv);
 
@@ -409,15 +434,37 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     // 外部要因の QUIT (OS のログオフ等) は従来どおり SDL_AppEvent が処理する。
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
 
-#if defined(SDL_PLATFORM_IOS)
+#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_ANDROID)
     // タッチ→マウス変換はエンジン側で行う (2 本指タップ = 戻る と両立させるため。
     // SDL3WindowForm::TouchMouseFinger)。 SDL 標準の変換は止める。
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 #endif
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO)) {
-        SDL_Log("SDL_Init failed: %s", SDL_GetError());
-        return SDL_APP_FAILURE;
-	}
+    {
+        bool initOk = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO);
+        if (initOk && TVPIsBootTestStage("sdlinit")) {
+            // 人工的に失敗させて、 エラー表示の出かたを確かめる
+            SDL_SetError("forced by -boottest=sdlinit");
+            initOk = false;
+        }
+        if (!initOk) {
+            // ここで黙って落ちると、 利用者からは「ランチャーから起動しても
+            // 何も出ない」としか見えない。 必ず画面に出してから終わる。
+            std::string detail;
+            detail += "SDL error: ";
+            detail += SDL_GetError();
+            detail += "\n";
+            detail += "video: " + TVPDescribeVideoDrivers() + "\n";
+            detail += "overlays: " + TVPGetLoadedOverlayModules();
+            // 表示の文言は利用者の言語で出したいが、 メッセージ資材は普段
+            // SDL_Init の後に読む。 失敗したときだけここで読む (普段の起動順は
+            // 変えない)。 読めなければ BootError 側の日英並記になる。
+            TVPLoadMessagesForBootFailure(argc, argv);
+            TVPReportBootFailure("E-SDLINIT-01",
+                "SDL_Init(VIDEO|GAMEPAD|AUDIO) failed", detail,
+                tTVPBootHint::SDLInit);
+            return SDL_APP_FAILURE;
+        }
+    }
     //SDL_AddGamepadMappingsFromFile("gamecontrollerdb.txt");
 
 #ifdef TVP_USE_OPENGL
@@ -454,6 +501,13 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 	// 読み直してエラーにする。
 	try { app->LoadMessageResource(); } catch (...) {}
 
+	// -printdatapath : データ保存場所を標準出力へ出して終了する (WINVER と同じ)。
+	// 音声やスクリプトエンジンを立ち上げる前に済ませる
+	if (TVPCheckPrintDataPath()) {
+		delete app;
+		return SDL_APP_SUCCESS;
+	}
+
 	InitAudioSystem();
 
 	// アプリ初期化
@@ -473,6 +527,15 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 	// -license : 収集済みライセンスを標準出力へ出して終了する。
 	// 静的リンクプラグインの登録 (TVPLoadStaticPluigins) まで済んだ状態で判定する。
 	if (TVPCheckPrintLicense()) {
+		delete app;
+		DoneAudioSystem();
+		return SDL_APP_SUCCESS;
+	}
+
+	// -about : バージョン情報の画面を出し、閉じられたら終了する
+	// (出せない環境では標準エラー出力へ出す)。-license と同じく
+	// プラグインの登録まで済んだ状態で判定する
+	if (TVPCheckAboutPage()) {
 		delete app;
 		DoneAudioSystem();
 		return SDL_APP_SUCCESS;
@@ -568,6 +631,8 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result)
     TVPDestroyDAP();
 #endif
 
+    TVPClosePocketScreen();
+
     SDL3Application *app = static_cast<SDL3Application *>(appstate);
     if (app) {
         TVPSystemUninit();
@@ -594,6 +659,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     SDL3Application *app = static_cast<SDL3Application *>(appstate);
     if (app) {
         app->AppIterate();
+        TVPPocketScreenIterate();
         app->SendPadEvent();
 		if (!app->IsInBackground()) {
 			app->RequestUpdate(); // 画面再描画用に常に更新要求を送る

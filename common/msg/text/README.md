@@ -11,7 +11,7 @@
 |----|------|
 | `section` | `tjs` = TJS 言語エラー / `tvp` = TVP 共通 / `tvp_win32` = TVP Win32 系。decl の出力先を決める |
 | `id` | メッセージ名シンボル (例 `TVPCannotOpenStorage`)。C++ から `TVPThrowExceptionMessage(id, ...)` で使う |
-| `ja` / `en` / `chs` | 各言語のメッセージ。**普通の文字列**(引用符はそのまま `"`。CSV 標準クォートで囲われる)。制御文字は `\n` `\r` `\t` トークン、literal backslash は `\\` |
+| `ja` / `en` / `chs` / `cht` | 各言語のメッセージ。**普通の文字列**(引用符はそのまま `"`。CSV 標準クォートで囲われる)。制御文字は `\n` `\r` `\t` トークン、literal backslash は `\\` |
 | `opt` | 空 / `CRLF` / `ANSI`。同一 id で改行コードや文字コード別のバリアントを持つとき(win32 のみ #ifdef で切替) |
 | `flags` | 空 / `nodecl`。`nodecl` は decl(`TVP_MSG_DECL_NULL`)を**生成しない** — `common/msg/MsgIntf.h` で手管理宣言済みの id 用(二重定義回避) |
 

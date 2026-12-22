@@ -1,0 +1,7 @@
+{
+  "name": "krkrz-userconf-ui",
+  "private": true,
+  "dependencies": {
+    "solid-js": "1.9.14"
+  }
+}

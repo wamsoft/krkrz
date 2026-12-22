@@ -12,6 +12,7 @@
 #include "tjsCommHead.h"
 
 #include <algorithm>
+#include <atomic>
 #include "DrawDevice.h"
 #include "MsgIntf.h"
 #include "LayerIntf.h"
@@ -349,9 +350,26 @@ void TJS_INTF_METHOD tTVPDrawDevice::OnMouseUp(tjs_int x, tjs_int y, tTVPMouseBu
 
 
 //---------------------------------------------------------------------------
+void tTVPDrawDevice::UpdateMouseCursorAt(tjs_int x, tjs_int y)
+{
+	if(!TransformToPrimaryLayerManager(x, y)) return;
+	iTVPLayerManager * manager = GetLayerManagerAt(PrimaryLayerManagerIndex);
+	if(!manager) return;
+	// レイヤマネージャは常に本体の tTVPLayerManager
+	static_cast<tTVPLayerManager*>(manager)->UpdateMouseCursorAt(x, y);
+}
+//---------------------------------------------------------------------------
 void TJS_INTF_METHOD tTVPDrawDevice::OnMouseMove(tjs_int x, tjs_int y, tjs_uint32 flags)
 {
-	TVP_DIALOG_INTERCEPT(ForwardMouseMove(x, y, flags));
+#ifdef KRKRZ_HAS_ELEMENTS
+	// オーバーレイが受け取った移動はレイヤへ配らないが、 カーソルは合わせる
+	if (!tTVPDialogInputForwardedScope::Active() &&
+	    tTVPElementsDialogManager::Instance().IsActiveOnDevice(this) &&
+	    tTVPElementsDialogManager::Instance().ForwardMouseMove(x, y, flags)) {
+		UpdateMouseCursorAt(x, y);
+		return;
+	}
+#endif
 	if(!TransformToPrimaryLayerManager(x, y)) return;
 	iTVPLayerManager * manager = GetLayerManagerAt(PrimaryLayerManagerIndex);
 	if(!manager) return;
@@ -529,8 +547,22 @@ void TJS_INTF_METHOD tTVPDrawDevice::RecheckInputState()
 //---------------------------------------------------------------------------
 
 //---------------------------------------------------------------------------
+// 提示回数。 Show() 終端からしか増えないので「画面が実際に出ているか」の
+// 信号になる。 例えば tTVPSDLDrawDevice::Show() は冒頭が
+//   if (!NIWindow || !Texture) return;
+// なので、 ウィンドウ構築中 (テクスチャ未生成) は一度も増えない。 その状態で
+// オーバーレイモーダルを出すと永久に描かれず固まるため、 呼出側はここを見て
+// ネイティブのダイアログへ落とす。
+static std::atomic<tjs_uint64> TVPDialogOverlayPresentCountValue{0};
+
+tjs_uint64 TVPGetDialogOverlayPresentCount()
+{
+	return TVPDialogOverlayPresentCountValue.load(std::memory_order_relaxed);
+}
+
 void TJS_INTF_METHOD tTVPDrawDevice::PresentDialogOverlay()
 {
+	TVPDialogOverlayPresentCountValue.fetch_add(1, std::memory_order_relaxed);
 #ifdef KRKRZ_HAS_ELEMENTS
 	tTVPElementsDialogManager::Instance().PaintOverlay(this);
 #endif

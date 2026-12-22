@@ -35,7 +35,11 @@ std::shared_ptr<glyphware::Face> TVPGlyphwareOpenPrivateFace(const std::string& 
 //   2. an existing storage file/path    -> that path as-is
 //   3. (WINVER) an installed GDI font    -> "@gdi:<name>"
 //   4. otherwise                         -> the token as-is (a storage path)
-std::string TVPGlyphwareResolveFontKey(const std::string& tokenU8);
+// `faceIndex` receives the face number inside a .ttc for case 1 (one file holds
+// several families, e.g. "Meiryo" and "Meiryo UI"); 0 otherwise. A GDI key keeps
+// its own index (see TVPGlyphwareEntryForKey). Pass both on to EntryForKey: the
+// key alone opens the first face of the collection.
+std::string TVPGlyphwareResolveFontKey(const std::string& tokenU8, int* faceIndex = nullptr);
 
 // An empty key falls back to the engine's default face chain
 // (TVPGetDefaultFaceNames); returns the effective key (may stay empty when no
@@ -104,12 +108,13 @@ void TVPGlyphwareAutoStyleCoords(const std::shared_ptr<glyphware::Face>& primary
 
 // Registry entry id for a resolved loader key (registers on first use, then
 // reuses the same entry — the registry itself does not deduplicate keys).
-// A "@gdi:" key resolves its TTC face index up front.
-int TVPGlyphwareEntryForKey(const std::string& keyU8);
+// `faceIndex` is the face number inside a .ttc. A "@gdi:" key ignores it and
+// resolves its TTC face index up front.
+int TVPGlyphwareEntryForKey(const std::string& keyU8, int faceIndex = 0);
 
 // Register a fonts.json declared entry (with its declared descriptor: family,
 // scripts, cmap ranges, flags, style) so queries can match WITHOUT opening the
-// font. Returns the existing id when the key is already registered.
+// font. Returns the existing id when the (key, faceIndex) is already registered.
 int TVPGlyphwareAddDeclaredEntry(glyphware::FontEntry entry);
 
 // Whether a font NAME resolves to an available font: a fonts.json declaration,

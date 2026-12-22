@@ -146,7 +146,7 @@ public:
 // 適応スレッド数判定 (GetAdaptiveThreadNum 等) の pixel 数閾値乗数。
 // "pixelNum >= factor * KRKRZ_THREAD_PIXEL_SCALE" で threading 化される。
 // CMake -DKRKRZ_THREAD_PIXEL_SCALE=N で上書き。低い値ほど積極的に threading 化される。
-// デフォルト 100 (Switch 実機 500/200/100 比較で決定、2026-05-08)。
+// デフォルト 100 (家庭用機の実機 500/200/100 比較で決定、2026-05-08)。
 // 旧挙動 (PC で無難) は 500。
 #ifndef KRKRZ_THREAD_PIXEL_SCALE
 #define KRKRZ_THREAD_PIXEL_SCALE 100

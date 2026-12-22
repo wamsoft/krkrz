@@ -61,7 +61,7 @@ void TVPNoteGLTextureMemory()
 } // namespace
 
 // 調査用ログ。 既定 OFF。 TJS の System.setTextureMemoryLog(true) で有効化する
-// (NX の GfxMem ログもこのフラグに連動する)。
+// (家庭用機のグラフィックスメモリのログもこのフラグに連動する)。
 bool GLTexture::MemLogEnabled = false;
 
 void
@@ -677,6 +677,15 @@ GLTexture::InitSupported()
         glGetTexParameteriv(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, &swizzleR);
         _support_swizzle = glGetError() == GL_NO_ERROR;
         _support_inited = true;
+
+        // 切り分け用: BGRA のテクスチャ (と読み出し時の入れ替え) が無い GL を再現する。
+        // KRKRZ_GLTEXFMT=rgba で BGRA を使わない (Android の一部の GL と同じ)、
+        // =rgba-noswizzle で入れ替えも使わない (WebGL2 と同じ)
+        if (const char* f = getenv("KRKRZ_GLTEXFMT")) {
+            if (strcmp(f, "rgba") == 0 || strcmp(f, "rgba-noswizzle") == 0) _support_bgra = false;
+            if (strcmp(f, "rgba-noswizzle") == 0) _support_swizzle = false;
+            TVPLOG_INFO("GLES: KRKRZ_GLTEXFMT={}", f);
+        }
 
 		if (_support_bgra) {
 			TVPLOG_INFO("GLES: BGRA Texture Supported");

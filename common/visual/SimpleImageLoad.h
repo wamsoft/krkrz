@@ -5,7 +5,7 @@
 //   ホスト側 (splash / 権利表記など) やプラグインが手軽に使える。
 //
 //   出力は glmNormalRGBA = メモリ上 R,G,B,A バイト順 (GPU ネイティブ)。
-//   OpenGL の GL_RGBA / nn::oe の R8_G8_B8_A8 にそのまま渡せる。
+//   OpenGL の GL_RGBA 等にそのまま渡せる。
 //
 //   フォーマットは先頭のマジックバイトで自動判定 (PNG / JPEG)。storage には
 //   依存せず、任意の iTJSBinaryStream / メモリブロックから読める。

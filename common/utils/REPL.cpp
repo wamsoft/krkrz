@@ -289,12 +289,14 @@ bool tTVPReplThread::ProcessLine(const std::string& input_in,
 			emit(LL_HELP, "  .filecache       - Dump StorageCache (file cache) entries to log");
 			emit(LL_HELP, "  .imagecache      - Dump TVPGraphicCache (decoded image cache) entries to log");
 			emit(LL_HELP, "  .cap [path]      - Capture screen (overlay incl.) to PNG (Agent.captureScreen)");
+#ifdef KRKRZ_HAS_ELEMENTS
 			emit(LL_HELP, "  .dlg             - List active Elements dialogs (Agent.dialogs)");
 			emit(LL_HELP, "  .dlgclose        - Close all Elements dialogs (Agent.closeAllDialogs)");
 			emit(LL_HELP, "  .a11y            - Screen reader tree of the dialogs, JSON (Agent.a11yTree)");
 			emit(LL_HELP, "  .a11ylog [N]     - What a screen reader would say, from line N (Agent.a11yLog)");
 			emit(LL_HELP, "  .a11ydo <node> <action> [arg] - Act like a screen reader (Agent.a11yAction)");
 			emit(LL_HELP, "  .say <text>      - Have the screen reader announce text (ElementsDialog.announce)");
+#endif
 			emit(LL_HELP, "  .click X Y       - Inject a mouse click at (X,Y) (Agent.click)");
 			emit(LL_HELP, "  .watch           - List watch expressions (evaluates first)");
 			emit(LL_HELP, "  .watch add EXPR  - Add a watch expression");
@@ -540,10 +542,18 @@ bool tTVPReplThread::ProcessLine(const std::string& input_in,
 				while (!s.empty() && (s.back()  == ' ' || s.back()  == '\t')) s.pop_back();
 				return s;
 			};
+#ifndef KRKRZ_HAS_ELEMENTS
+			// 「.name」単独 or 「.name 引数」か
+			auto isCmd = [&input](const char* name) {
+				const size_t n = strlen(name);
+				return input.rfind(name, 0) == 0 && (input.size() == n || input[n] == ' ');
+			};
+#endif
 			if (input.rfind(".cap", 0) == 0 && (input.size() == 4 || input[4] == ' ')) {
 				std::string arg = trim(input.substr(4));
 				if (arg.empty()) arg = "agent_cap.png";
 				input = "Agent.captureScreen(\"" + arg + "\")";
+#ifdef KRKRZ_HAS_ELEMENTS
 			} else if (input == ".dlg") {
 				input = "Agent.dialogs()";
 			} else if (input == ".dlgclose") {
@@ -576,6 +586,13 @@ bool tTVPReplThread::ProcessLine(const std::string& input_in,
 				std::string o;
 				for (char c : arg) { if (c == '"' || c == '\\') o += '\\'; o += c; }
 				input = "ElementsDialog.announce(\"" + o + "\")";
+#else
+			} else if (input == ".dlg" || input == ".dlgclose" || input == ".a11y"
+			           || isCmd(".a11ylog") || isCmd(".a11ydo") || isCmd(".say")) {
+				// Elements なし (KRKRZ_USE_ELEMENTS=OFF) のビルド: ダイアログ / 読み上げ系は無い
+				emit(LL_ERROR, "(not available: built without Elements)");
+				return true;
+#endif
 			} else if (input.rfind(".click", 0) == 0 && (input.size() == 6 || input[6] == ' ')) {
 				std::string arg = trim(input.substr(6));
 				for (char& c : arg) if (c == ' ' || c == '\t') c = ',';

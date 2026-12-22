@@ -252,7 +252,7 @@ static bool TVPGetEnvValue(const ttstr &name, ttstr &out)
 	out = ttstr(reinterpret_cast<const tjs_char *>(v));
 	return true;
 #elif defined(__ORBIS__) || defined(__PROSPERO__)
-	// PlayStation には環境変数の概念が無い (SDK が getenv / setenv を宣言しない)
+	// 環境変数の概念が無い家庭用機がある (getenv / setenv が使えない)
 	return false;
 #else
 	std::string n;
@@ -329,6 +329,35 @@ static inline tjs_int TVPHexDigit(tjs_char c)
 
 //---------------------------------------------------------------------------
 // tTJSNC_System
+//---------------------------------------------------------------------------
+//---------------------------------------------------------------------------
+// 端末の「戻る」キーの渡し方 (SystemIntf.h の注記参照)
+//   既定は VK_ESCAPE。 既存のスクリプトは ESC で画面を閉じる作りが多いので、
+//   何もしなくても戻るキーで閉じるようにする。 戻るキーだけ別の挙動にしたい
+//   スクリプトは偽にして VK_BROWSER_BACK を受け取る。
+//---------------------------------------------------------------------------
+static bool TVPBackKeyAsEscape = true;
+static bool TVPBackKeyOptionChecked = false;
+bool TVPGetBackKeyAsEscape()
+{
+	if (!TVPBackKeyOptionChecked) {
+		TVPBackKeyOptionChecked = true;
+		tTJSVariant val;
+		if (TVPGetCommandLine(TJS_W("-backkey"), &val)) {
+			ttstr str(val);
+			if (str == TJS_W("back") || str == TJS_W("browserback"))
+				TVPBackKeyAsEscape = false;
+			else if (str == TJS_W("escape"))
+				TVPBackKeyAsEscape = true;
+		}
+	}
+	return TVPBackKeyAsEscape;
+}
+void TVPSetBackKeyAsEscape(bool b)
+{
+	TVPBackKeyOptionChecked = true;
+	TVPBackKeyAsEscape = b;
+}
 //---------------------------------------------------------------------------
 tjs_uint32 tTJSNC_System::ClassID = -1;
 tTJSNC_System::tTJSNC_System() : inherited(TJS_W("System"))
@@ -661,6 +690,27 @@ TJS_BEGIN_NATIVE_PROP_DECL(replActive)
 }
 TJS_END_NATIVE_STATIC_PROP_DECL(replActive)
 //----------------------------------------------------------------------
+// 端末の「戻る」キー (Android の戻るボタン / 戻るジェスチャ) を VK_ESCAPE として
+// 渡すか (真、既定) / VK_BROWSER_BACK として渡すか (偽)。 起動オプション
+// -backkey=escape|back と同じ。 戻るキーの無い機種では値を持つだけ。
+TJS_BEGIN_NATIVE_PROP_DECL(backKeyAsEscape)
+{
+	TJS_BEGIN_NATIVE_PROP_GETTER
+	{
+		if (result) *result = (tjs_int)(TVPGetBackKeyAsEscape() ? 1 : 0);
+		return TJS_S_OK;
+	}
+	TJS_END_NATIVE_PROP_GETTER
+
+	TJS_BEGIN_NATIVE_PROP_SETTER
+	{
+		TVPSetBackKeyAsEscape(param->operator bool());
+		return TJS_S_OK;
+	}
+	TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_STATIC_PROP_DECL(backKeyAsEscape)
+//----------------------------------------------------------------------
 TJS_BEGIN_NATIVE_PROP_DECL(versionInformation)
 {
 	TJS_BEGIN_NATIVE_PROP_GETTER
@@ -748,9 +798,8 @@ TJS_END_NATIVE_STATIC_PROP_DECL(platformTag)
 // 地域まで要らなければ '-' より前を見ればよい。
 //
 // ★ 旧 getLangName プラグイン (System.getCurrentUILangName) の置き換え。
-//    プラグイン版は Win が英語の言語名 ("Japanese")、 NX がコード
-//    ("ja"/"cn"/"tw") と戻り値が不揃いで、 PS5 は実装が無く "ja" 固定
-//    だった。 こちらは全機種 BCP-47 で統一している。
+//    プラグイン版は Win が英語の言語名 ("Japanese")、 ほかの機種がコード
+//    ("ja"/"cn"/"tw") や "ja" 固定と、 戻り値が不揃いだった。 こちらは全機種 BCP-47 で統一している。
 TJS_BEGIN_NATIVE_PROP_DECL(systemLanguage)
 {
 	TJS_BEGIN_NATIVE_PROP_GETTER

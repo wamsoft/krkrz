@@ -484,7 +484,7 @@ void Initialize() {
 	}
 
 	// Krkrz allocator を Application 経由で取得。
-	// プラットフォーム固有の allocator (例: PS5 Direct Memory) を使いたい場合は
+	// プラットフォーム固有の allocator (例: 家庭用機の専用メモリ) を使いたい場合は
 	// Application サブクラスで CreateKrkrzAllocator() をオーバーライドする。
 	// デフォルト実装は TVPPooledAllocator (TLSF) を返す。
 	//

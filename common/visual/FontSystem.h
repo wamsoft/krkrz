@@ -45,10 +45,17 @@ class FontSystem {
 	void ConstructDefaultFont();
 	void RefreshDefaultFontIfUnresolved();
 
+	// フォント名が指す実体。 .ttc には複数の書体が入るので、 ストレージ名だけでは
+	// 決まらず書体番号も要る。 faceIndex は 0 起点、 -1 = 指定なし (先頭の書体として扱う)
+	struct LazyFontSource {
+		tjs_string storage;
+		tjs_int faceIndex = -1;
+	};
+
 	// data/fonts.json 由来の遅延ロード対象: フォント名(family/alias) -> ストレージ名。
 	// 起動時にメタデータを読んでここへ登録するだけ(FreeType パースはしない)。
 	// 実ファイルは EnsureLazyFontLoaded() で初回使用時に AddExtraFont される。
-	std::unordered_map<tjs_string, tjs_string> LazyFontFiles;
+	std::unordered_map<tjs_string, LazyFontSource> LazyFontFiles;
 	// fonts.json 宣言の可変軸: フォント名 -> (正規化済み axes spec, named instance 名)。
 	// "axes" 直書きと "instance" (fvar named instance 名) の両対応。両方あれば
 	// axes が instance を上書きする (適用は GlyphwareHost の chain 構築時)。
@@ -56,7 +63,7 @@ class FontSystem {
 	// 上と同じ name->storage だが EnsureLazyFontLoaded で erase されない永続版。
 	// glyphware など FreeType 遅延ロードとは別経路の name 解決に使う
 	// (GetLazyFontStorage)。FreeType が先に消費しても名前→ストレージは引ける。
-	std::unordered_map<tjs_string, tjs_string> LazyFontStorageAll;
+	std::unordered_map<tjs_string, LazyFontSource> LazyFontStorageAll;
 	bool FontMetadataLoaded = false;
 	void LoadFontMetadata();
 
@@ -82,24 +89,29 @@ public:
 
 	// data/fonts.json 宣言名(family/alias) からストレージ名を引く。glyphware など
 	// フォント名でフォントファイルを解決したい利用側向け。見つかれば true。
-	bool GetLazyFontStorage( const tjs_string& name, tjs_string& storage ) const;
+	// faceIndex には .ttc 内の書体番号が入る (指定なしの登録は 0)。
+	bool GetLazyFontStorage( const tjs_string& name, tjs_string& storage,
+	                         tjs_int* faceIndex = nullptr ) const;
 
 	// fonts.json 宣言名の可変軸宣言 (axes / instance) を引く。宣言が無ければ false。
 	bool GetLazyFontVariations( const tjs_string& name, tjs_string& axesSpec,
 	                            tjs_string& instanceName ) const;
-	// 既知の name→storage 対応 (fonts.json 宣言 + 実行時登録) を列挙する
-	// (フォントサービスの検索がレジストリへ流し込むのに使う)
-	void EnumerateLazyFontStorages( std::vector<std::pair<tjs_string, tjs_string>>& out ) const;
+	// 既知のフォントの (storage, 書体番号) を列挙する (fonts.json 宣言 + 実行時登録。
+	// 重複あり)。フォントサービスの検索がレジストリへ流し込むのに使う
+	void EnumerateLazyFontStorages( std::vector<std::pair<tjs_string, tjs_int>>& out ) const;
 	// 宣言のみの遅延フォント登録 (fonts.json 1 エントリ相当。ファイルは開かず、
-	// 初回使用時に EnsureLazyFontLoaded でロードされる)
-	void RegisterLazyFont( const tjs_string& name, const tjs_string& storage );
+	// 初回使用時に EnsureLazyFontLoaded でロードされる)。 faceIndex は .ttc 内の
+	// 書体番号 (-1 = 指定なし)
+	void RegisterLazyFont( const tjs_string& name, const tjs_string& storage,
+	                       tjs_int faceIndex = -1 );
 	// fonts.json 未読なら読む (Font.queryFonts 等、描画前にメタデータが要る経路用)
 	void EnsureFontMetadataLoaded() { LoadFontMetadata(); }
 	// ロード済みフォントの実 face 名→storage を記録する (遅延ロードは仕掛けず
 	// LazyFontStorageAll のみ。generic/SDL のシステム・同梱フォント登録経路が
 	// glyphware 等の名前解決に載せるために使う。AddExtraFont の記録と同等)
-	void RecordLoadedFontStorage( const tjs_string& name, const tjs_string& storage ) {
-		LazyFontStorageAll[ name ] = storage;
+	void RecordLoadedFontStorage( const tjs_string& name, const tjs_string& storage,
+	                              tjs_int faceIndex ) {
+		LazyFontStorageAll[ name ] = { storage, faceIndex };
 	}
 
 	const tjs_char* GetDefaultFontName() const;

@@ -5,6 +5,7 @@
 #endif
 
 #include "app.h"
+#include "SystemIntf.h"   // TVPGetBackKeyAsEscape
 
 // SDL_Keycode から仮想キーコードへの変換テーブル
 static const tjs_uint16 VK_TRANSLATE_TABLE[] = {
@@ -202,6 +203,10 @@ tjs_uint16 TVPTransSDLKeyToVirtualKey(tjs_int sdlKey)
         case SDLK_LGUI:        return VK_LWIN;
         case SDLK_PRINTSCREEN: return VK_PRINT;
         case SDLK_APPLICATION: return VK_APPS;
+        // 端末の「戻る」 (Android の戻るボタン / 戻るジェスチャ)。 変換が無いと
+        // キーコード 0 で TJS に届き、 どの画面でも反応しなかった。
+        // 既定は ESC 扱い (System.backKeyAsEscape / -backkey で切り替え)
+        case SDLK_AC_BACK:     return TVPGetBackKeyAsEscape() ? VK_ESCAPE : VK_BROWSER_BACK;
     }
     
     // ファンクションキー
@@ -266,6 +271,7 @@ static void InitKey()
     VK_TRANSLATE_TABLE_REV[VK_NUMLOCK] = SDLK_NUMLOCKCLEAR;
     VK_TRANSLATE_TABLE_REV[VK_CAPITAL] = SDLK_CAPSLOCK;
     VK_TRANSLATE_TABLE_REV[VK_SCROLL] = SDLK_SCROLLLOCK;
+    VK_TRANSLATE_TABLE_REV[VK_BROWSER_BACK] = SDLK_AC_BACK;
     
     // ファンクションキーの逆マッピングを設定
     // (F13..F24 は F1..F12 と連番でない。 TVPTransSDLKeyToVirtualKey 側の注記参照)

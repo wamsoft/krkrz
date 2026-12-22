@@ -54,7 +54,7 @@ public:
 
     // realloc 相当 (libogg の _ogg_realloc 等のフック先)。
     // デフォルトは getAllocatedSize() で旧サイズを取って allocate+memcpy+free。
-    // PS5 の mspace ベース実装は sceLibcMspaceRealloc で in-place 拡張を上書き。
+    // 機種専用のヒープを使う実装は in-place 拡張で上書きする。
     virtual void *reallocate(void *old, size_t new_size, TVPAllocTag tag);
     virtual size_t getAllocatedSize(void *p) const { return 0; } // 0 = 不明
 
@@ -193,7 +193,7 @@ Sized mode (alloc 時に size を header に書き込み、free 時に回収)。
 `win32/visual/BitmapBitsAlloc.cpp` / `generic/visual/BitmapBitsAlloc.cpp`。
 Bitmap pixel buffer の専用 allocator。BitmapPool (再利用) と組み合わせて
 **zero-fill 必須** (TLG decoder が pitch padding を埋めないため、
-allocator 再利用で前画像残骸が出る; `memory/feedback_bitmap_zero_fill.md` 参照)。
+allocator 再利用で前画像残骸が出る)。
 
 Sized mode。`Alloc` 時に `memset(p, 0, size)` が必須。
 
@@ -201,7 +201,7 @@ Sized mode。`Alloc` 時に `memset(p, 0, size)` が必須。
 
 `common/base/SoundAllocator.{h,cpp}`。`tag = TVPAllocTag::Sound` 専用。
 `Application::CreateSoundAllocator()` がデフォルトでは `TVPPooledAllocator`
-(TLSF、`-soundpoolsize=N`、既定 128MB) を返し、`-soundpoolsize=none/off/0`
+(TLSF、`-soundpoolsize=N`、既定 16MB) を返し、`-soundpoolsize=none/off/0`
 のときだけ `BasicSoundAllocator` (raw malloc + 16B header) にフォールバック。
 
 C 互換 API として `sound_malloc / sound_calloc / sound_realloc / sound_free` を
@@ -222,10 +222,8 @@ header / TLSF block から旧サイズを返せるので、libogg の `_ogg_real
   `opus_multistream_decoder_get_size` + `_init` で sound_malloc 確保した
   buffer に init; §4.5 参照)
 
-PS5 では `PS5Application::CreateSoundAllocator()` を override して
-Direct Memory + `sceLibcMspace("krkrz_sound", ...)` 上の専用ヒープを構築
-(`ps5/src/app.cpp` `PS5SoundAllocator`)。`reallocate` も override して
-`sceLibcMspaceRealloc` で in-place 拡張を試みる。
+家庭用機の一部では、機種側で `CreateSoundAllocator()` を override して
+機種専用のヒープを使う。`reallocate` も override して in-place 拡張を試みる。
 
 ### 4.4 libogg / libvorbis (FetchContent + allocator hook)
 
@@ -255,7 +253,10 @@ libopus は vcpkg-installed バイナリをそのまま使う (allocator フッ�
 `opus_multistream_decoder_init()` で in-place 初期化する。Ogg framing は
 libogg の `ogg_sync_*` / `ogg_stream_*` API で自前実装。OpusHead / OpusTags は
 RFC 7845 ベースで自前パース。シーク (granule_pos + pre_skip)・チェイン・
-タグを含む opusfile 同等の機能をカバーする。
+タグを含む opusfile 同等の機能をカバーする。シークはページの二分探索で目標の
+80ms 以上手前のページを探し、そのページの末尾 (= granule_pos) から捨て読み
+(pre-roll) してサンプル単位で合わせる。末尾は最終ページ (e_o_s) の granule_pos で
+切り (end trimming)、エンコーダの埋め草を出さない。
 
 これにより:
 - opusfile への依存撤去 (`vcpkg.json` から削除)
@@ -311,12 +312,11 @@ new / TJS_malloc / SDL_malloc → header (16B) 前置
 InitPath 完了後)。それより前 (SDL_Init / static initializer 等) の alloc は
 pre-init モードで素 malloc を通る (= 観測対象外、コスト 0)。
 
-詳細は `memory/feedback_global_alloc_init_timing.md`。
 
 ### 5.5 注意
 
 - **size==0 でも non-null** を返す必要あり (C++ 標準)。
-  `new` wrapper の先頭で `size = 1` に丸める; `memory/feedback_operator_new_size_zero.md` 参照
+  `new` wrapper の先頭で `size = 1` に丸める
 - pre-init で確保 → post-init で free のシーケンスは magic mismatch で
   素 `std::free` に流れる (一貫性あり)
 
@@ -329,7 +329,7 @@ pre-init モードで素 malloc を通る (= 観測対象外、コスト 0)。
 `iTVPMemoryAllocator` が **本体管理下のプール** (File / Bitmap / Sound /
 GlobalAlloc) の情報を返すのに対し、`iTVPSystemAllocatorInfo` は **その外側**
 - OS / プラットフォーム提供アロケータや、システム全体のメモリ状況 - を
-抽象化する。コンソール機 (Switch 等) で `nn::os::GetTotalFreeSize()` 相当の
+抽象化する。家庭用機で OS の空きメモリの取得に相当する
 プラットフォーム固有 API を露出させるためのフックポイントが主目的。
 
 ### 6.1 インタフェース
@@ -387,8 +387,8 @@ Application でオーバーライドして、そのプラットフォームの A
 返す:
 
 ```cpp
-class tTVPApplicationSwitch : public tTVPApplication {
-    MySwitchSystemAllocatorInfo m_sysAlloc;
+class tTVPApplicationConsole : public tTVPApplication {
+    MySystemAllocatorInfo m_sysAlloc;
 public:
     iTVPSystemAllocatorInfo *GetSystemAllocatorInfo() override {
         return &m_sysAlloc;
@@ -547,7 +547,7 @@ pin set は **2 系統** で path 正規化 (`a50f37ac`):
 
 ### 9.3 自動有効化
 
-`System.imageCacheLimit != 0` で ImageCache 有効化。デフォルトは
+`System.graphicCacheLimit != 0` で ImageCache 有効化。デフォルトは
 BitmapAllocator の pool capacity に揃える (例: 512 MB pool なら 512 MB)。
 `0` で無効化 (旧挙動: 毎回 decode し直し)。
 
@@ -621,7 +621,6 @@ cache table のエントリは「現存する buffer を指している」を in
 - `external/sound-codecs/hooks/sound_alloc_hook.h` — `<ogg/os_types.h>` 後付け override
 - `common/sound/OpusCodecDecoder.cpp` — libopus 直叩き (opusfile 撤去)、decoder state は sound_malloc 経由
 - `common/sound/AudioStream.cpp` — miniaudio に `ma_allocation_callbacks = {sound_malloc, sound_realloc, sound_free}` を注入
-- `ps5/src/app.cpp` `PS5SoundAllocator` — Direct Memory + sceLibcMspace 上の専用ヒープ
 - `common/base/MemoryOverlay.{h,cpp}` — sampler thread + snapshot
 - `sdl3/visual/MemoryOverlayRender.cpp` — SDL_Renderer 描画
 - `common/visual/opengl/MemoryOverlayGL.cpp` — OGL 直接描画

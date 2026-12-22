@@ -7,7 +7,7 @@
 //   - クリップ (beginMaskClip / beginStencilClip) とポストエフェクト (beginEffect / endEffect) は
 //     GL 版と同じ結果になるように作る (シェーダーは shaders/clip_*.frag / effect_*.frag。
 //     エフェクトのコマンド配列の解釈は GL 版と共通の EffectCommand.cpp)
-//   - 未対応 (今後): drawText
+//   - drawText は文字を本体のフォント描画で画像にして drawTexture と同じ規約で描く (CanvasText.cpp)
 //---------------------------------------------------------------------------
 #include "tjsCommHead.h"
 
@@ -19,6 +19,7 @@
 #include "RectItf.h"
 #include "BitmapIntf.h"
 #include "LayerBitmapIntf.h"
+#include "LayerIntf.h"
 #include "MsgIntf.h"
 #include "CharacterSet.h"
 #include "DebugIntf.h"
@@ -30,6 +31,23 @@ using namespace TVPGpu;
 
 // 描画中の Canvas (入れ子: onDraw の中で GLCompositor.capture など)。内側が終わったら外側の描画先を付け直す
 static std::vector<tTJSNI_GpuCanvas*> TVPDrawingGpuCanvases;
+
+bool TVPGpuGetDrawingCanvasTarget( Texture** tex, tjs_uint* w, tjs_uint* h )
+{
+	if( TVPDrawingGpuCanvases.empty() ) return false;
+	tTJSNI_GpuCanvas* c = TVPDrawingGpuCanvases.back();
+	Texture* t = c->GetCurrentTargetTexture();
+	if( !t ) return false;
+	*tex = t;
+	*w = (tjs_uint)std::min<tjs_int>( c->GetCanvasWidth(), (tjs_int)t->Width() );
+	*h = (tjs_uint)std::min<tjs_int>( c->GetCanvasHeight(), (tjs_int)t->Height() );
+	return true;
+}
+
+tTJSNI_GpuCanvas* TVPGpuGetDrawingCanvas()
+{
+	return TVPDrawingGpuCanvases.empty() ? nullptr : TVPDrawingGpuCanvases.back();
+}
 
 // GL の enum 値 (TJS の ptXXX / dtXXX と互換)
 enum : tjs_int {
@@ -145,6 +163,7 @@ void TJS_INTF_METHOD tTJSNI_GpuCanvas::Invalidate()
 	for( int i = 0; i < 2; i++ ) { inval( ClipShaderObject[i] ); ClipShaderInstance[i] = nullptr; }
 	for( int i = 0; i < 3; i++ ) { inval( EffectShaderObject[i] ); EffectShaderInstance[i] = nullptr; }
 	LutTextures.clear();
+	TextCache.reset();
 	CaptureStack.clear();
 	CapturePool.clear();
 	ScreenStencil.reset();
@@ -565,6 +584,38 @@ void tTJSNI_GpuCanvas::DrawTexture( const iTVPGpuDrawable* const* textures, tjs_
 		w, h, u1, v1,
 	};
 	DrawTexturedQuads( shader, textures, count, verts, 4, nullptr, 0, PrimitiveType::TriangleStrip );
+}
+
+// (x, y) は Layer.drawText と同じく文字の枠の左上で、matrix はその後に掛かる。color は 0xAARRGGBB
+void tTJSNI_GpuCanvas::DrawText( const tTVPFont& font, tjs_int x, tjs_int y, const ttstr& text, tjs_uint32 color )
+{
+	if( text.IsEmpty() || ( color >> 24 ) == 0 ) return;
+	tTJSNI_GpuShaderProgram* shader = DefaultShaderInstance;
+	if( !shader ) return;
+	if( !TextCache ) TextCache.reset( new tTVPCanvasTextCache<tTJSNI_GpuTexture>() );
+	auto* e = TextCache->Find( font, text, color );
+	if( !e ) {
+		tTVPCanvasTextImage img;
+		if( !TVPRenderCanvasText( font, text, color, img ) ) return;
+		const tjs_int w = (tjs_int)img.Bitmap->GetWidth(), h = (tjs_int)img.Bitmap->GetHeight();
+		std::vector<tjs_uint32> bits( (size_t)w * h );   // BGRA、1 行目が上
+		for( tjs_int y = 0; y < h; y++ )
+			memcpy( &bits[(size_t)w * y], img.Bitmap->GetScanLine( (tjs_uint)y ), sizeof(tjs_uint32) * w );
+		std::unique_ptr<tTJSNI_GpuTexture> tex( new tTJSNI_GpuTexture() );
+		tex->CreateEmpty( (tjs_uint)w, (tjs_uint)h );
+		tex->UpdateDirect( 0, 0, w, h, bits.data(), w * 4 );
+		e = TextCache->Add( font, text, color, img.Left, img.Top, std::move( tex ) );
+	}
+	const iTVPGpuDrawable* t = e->Texture.get();
+	const float x0 = (float)( x + e->Left ), y0 = (float)( y + e->Top );
+	const float x1 = x0 + (float)t->GetWidth(), y1 = y0 + (float)t->GetHeight();
+	const float verts[] = {
+		x0, y0, 0, 0,
+		x0, y1, 0, 1,
+		x1, y0, 1, 0,
+		x1, y1, 1, 1,
+	};
+	DrawTexturedQuads( shader, &t, 1, verts, 4, nullptr, 0, PrimitiveType::TriangleStrip );
 }
 
 void tTJSNI_GpuCanvas::DrawTransition( const iTVPGpuDrawable* front, const iTVPGpuDrawable* back, tjs_real phase,
@@ -1314,9 +1365,15 @@ tTJSNC_GpuCanvas::tTJSNC_GpuCanvas() : tTJSNativeClass( TJS_W("Canvas") )
 	}
 	TJS_END_NATIVE_METHOD_DECL( drawTextureAtlas )
 
+	// drawText(font, x, y, text, color)  color は 0xAARRGGBB
 	TJS_BEGIN_NATIVE_METHOD_DECL( drawText )
 	{
-		WarnUnsupportedOnce( TJS_W("drawText") );
+		TJS_GET_NATIVE_INSTANCE( _this, tTJSNI_GpuCanvas );
+		if( numparams < 5 ) return TJS_E_BADPARAMCOUNT;
+		tTJSNI_Font* font = (tTJSNI_Font*)TJSGetNativeInstance( tTJSNC_Font::ClassID, param[0] );
+		if( !font ) TVPThrowExceptionMessage( TVPParameterRequireClassInstance, TJS_W("Font") );
+		_this->DrawText( font->GetFont(), (tjs_int)*param[1], (tjs_int)*param[2], ttstr( *param[3] ),
+			(tjs_uint32)(tjs_int64)*param[4] );
 		return TJS_S_OK;
 	}
 	TJS_END_NATIVE_METHOD_DECL( drawText )

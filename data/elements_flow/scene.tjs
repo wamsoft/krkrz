@@ -41,6 +41,7 @@ class ElementsFlowScene extends DemoScene
     var flowAlive = false;
     var retryStart = false;   // 起動直後は DrawDevice 未登録で失敗するため再試行
     var closedText = "";      // フロー終了時の案内 (onFlowClosed 用)
+    var prevFocusRing;        // 入る前の ElementsDialog.focusRing (離脱時に戻す)
 
     function ElementsFlowScene() { super.DemoScene(I18n.entry("elements_flow.title")); }
 
@@ -58,6 +59,10 @@ class ElementsFlowScene extends DemoScene
             setInfo(I18n.t("elements_flow.noelem.info"));
             return;
         }
+        // 部品見本なのでフォーカス中の部品に elements の汎用の枠を出す (本体の既定は
+        // OFF = 画面側が自前でフォーカスを描く前提)。アプリ全体の設定なので離脱時に戻す
+        prevFocusRing = global.ElementsDialog.focusRing;
+        global.ElementsDialog.focusRing = true;
 
         // 単体起動 = project 直下 / 束ね起動 = demolib 相対で解決
         var cands = ["flow/app.jsonc", "elements_flow/flow/app.jsonc"];
@@ -124,6 +129,7 @@ class ElementsFlowScene extends DemoScene
 
     function onExit()
     {
+        if (prevFocusRing !== void) { global.ElementsDialog.focusRing = prevFocusRing; prevFocusRing = void; }
         // シーン離脱時は演出なしで即破棄 (DetachHandler 経由の teardown)
         if (dlg !== void) { invalidate dlg; dlg = void; }
         flowAlive = false;

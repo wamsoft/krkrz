@@ -517,9 +517,9 @@ extern void TVP_ch_blur_add_mul_copy65_sse2_c( tjs_uint8 *dest, const tjs_uint8 
 extern void TVP_ch_blur_add_mul_copy_sse2_c( tjs_uint8 *dest, const tjs_uint8 *src, tjs_int len, tjs_int opa );
 extern void TVP_ch_blur_mul_copy65_sse2_c( tjs_uint8 *dest, const tjs_uint8 *src, tjs_int len, tjs_int opa );
 extern void TVP_ch_blur_mul_copy_sse2_c( tjs_uint8 *dest, const tjs_uint8 *src, tjs_int len, tjs_int opa );
-// TVPDoGrayScaleWeight の実体。 tvpgl.c 側の関数ポインタ群は gengl.pl が
-// tvpgl.c 内の "_c" 関数から自動生成しているため、 そこに属さないこのポインタ
-// だけは手書きでここに置く (既定値は下の TVPGL_C_Init が入れる)。
+// TVPDoGrayScaleWeight の実体。 tvpgl.c 側の関数ポインタ群は、 かつて gengl.pl が
+// tvpgl.c 内の "_c" 関数から生成していた名残でそちらにまとまっている。 このポインタは
+// その後に足したものなので、 C 版の実装と並べてここに置く (既定値は下の TVPGL_C_Init が入れる)。
 extern "C" {
 TVP_GL_FUNC_PTR_DECL(void, TVPDoGrayScaleWeight,  (tjs_uint32 *dest, tjs_int len, tjs_int rw, tjs_int gw, tjs_int bw)) = NULL;
 }

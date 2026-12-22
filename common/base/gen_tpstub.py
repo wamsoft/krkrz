@@ -549,6 +549,7 @@ def main():
     OFH.append("#endif\n")
     process_exp_stub("win32/visual/VideoPresenter.h")
     OFH.append("#include \"elements/DialogRenderer.h\"\n"); process_exp_stub("common/visual/elements/DialogRenderer.h")
+    OFH.append("#include \"GpuPluginIntf.h\"\n"); process_exp_stub("common/visual/GpuPluginIntf.h")
     OFH.append("#include \"TransIntf.h\"\n"); process_exp_stub("common/visual/TransIntf.h")
     OFH.append("#include \"transhandler.h\"\n"); process_exp_stub("common/visual/transhandler.h")
     OFH.append("#include \"tvpgl.h\"\n"); process_exp_stub("common/visual/tvpgl.h")

@@ -146,15 +146,14 @@ void SyncDeclaredFontsToRegistry()
 	if (!TVPFontSystem) return;
 	TVPFontSystem->EnsureFontMetadataLoaded();
 	SyncFontManifestToRegistry();
-	static std::set<tjs_string> synced;
-	std::vector<std::pair<tjs_string, tjs_string>> list;
+	static std::set<std::pair<tjs_string, tjs_int>> synced;	// (storage, 書体番号)
+	std::vector<std::pair<tjs_string, tjs_int>> list;
 	TVPFontSystem->EnumerateLazyFontStorages(list);
-	for (const auto & kv : list) {
-		if (synced.count(kv.second)) continue;
-		synced.insert(kv.second);
+	for (const auto & src : list) {
+		if (!synced.insert(src).second) continue;
 		std::string storageU8;
-		TVPUtf16ToUtf8(storageU8, kv.second);
-		if (!storageU8.empty()) TVPGlyphwareEntryForKey(storageU8);
+		TVPUtf16ToUtf8(storageU8, src.first);
+		if (!storageU8.empty()) TVPGlyphwareEntryForKey(storageU8, src.second);
 	}
 }
 
@@ -193,7 +192,8 @@ int EntryForToken(const ttstr & nameOrPath)
 	if (TVPFontSystem) TVPFontSystem->EnsureFontMetadataLoaded();
 	std::string token = ToU8(nameOrPath);
 	if (token.empty()) return -1;
-	std::string key = TVPGlyphwareResolveFontKey(token);
+	int faceIndex = 0;
+	std::string key = TVPGlyphwareResolveFontKey(token, &faceIndex);
 	if (key.empty()) return -1;
 	if (key == token && !GlyphwareTokenLoadable(token)) {
 		// 裸の名前が宣言名/GDI 名として解決できなかった: 登録済みフォントの
@@ -206,7 +206,7 @@ int EntryForToken(const ttstr & nameOrPath)
 		if (!ids.empty()) return ids[0];
 		return -1;
 	}
-	return TVPGlyphwareEntryForKey(key);
+	return TVPGlyphwareEntryForKey(key, faceIndex);
 }
 
 } // namespace

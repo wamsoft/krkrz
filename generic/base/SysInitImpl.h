@@ -21,6 +21,7 @@ extern tjs_string TVPNativeDataPath;
 
 extern bool TVPProjectDirSelected;
 extern void TVPEnsureDataPathDirectory();
+extern bool TVPCheckPrintDataPath(); // -printdatapath: 保存場所を標準出力へ出す ( 出したら true )
 
 //---------------------------------------------------------------------------
 

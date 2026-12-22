@@ -46,10 +46,10 @@ bool TVPAttachWindowsConsole()
 	return true;
 }
 
-void TVPWriteStdOutText(const tjs_char *text)
+static void WriteStdText(DWORD std, const tjs_char *text)
 {
 	if (!text || !*text) return;
-	HANDLE h = ::GetStdHandle(STD_OUTPUT_HANDLE);
+	HANDLE h = ::GetStdHandle(std);
 	if (h == NULL || h == INVALID_HANDLE_VALUE) return;
 
 	DWORD mode;
@@ -64,6 +64,9 @@ void TVPWriteStdOutText(const tjs_char *text)
 			::WriteFile(h, u8.data(), (DWORD)u8.size(), NULL, NULL);
 	}
 }
+
+void TVPWriteStdOutText(const tjs_char *text) { WriteStdText(STD_OUTPUT_HANDLE, text); }
+void TVPWriteStdErrText(const tjs_char *text) { WriteStdText(STD_ERROR_HANDLE, text); }
 
 void TVPDetachWindowsConsole()
 {
@@ -80,15 +83,18 @@ bool TVPIsAttachedWindowsConsole()
 
 #else // !TVP_WIN32_DESKTOP
 
-void TVPWriteStdOutText(const tjs_char *text)
+static void WriteStdText(FILE *f, const tjs_char *text)
 {
 	if (!text || !*text) return;
 	std::string u8;
 	if (TVPUtf16ToUtf8(u8, text) && !u8.empty()) {
-		::fwrite(u8.data(), 1, u8.size(), stdout);
-		::fflush(stdout);
+		::fwrite(u8.data(), 1, u8.size(), f);
+		::fflush(f);
 	}
 }
+
+void TVPWriteStdOutText(const tjs_char *text) { WriteStdText(stdout, text); }
+void TVPWriteStdErrText(const tjs_char *text) { WriteStdText(stderr, text); }
 
 bool TVPAttachWindowsConsole() { return false; }
 void TVPDetachWindowsConsole() {}

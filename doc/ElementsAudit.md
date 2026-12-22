@@ -450,7 +450,7 @@ krkrz の TJS へ公開した。
 
 ### 本体キャッシュとの関係 (確認結果: 健全)
 
-Elements は `TVPReadStream` でバイトを読んで ThorVG で自前デコードするため、
+Elements は `TVPReadStream` でバイトを読んでstb でデコードするため、
 本体の **decode 層キャッシュ**は経由しない。**file 層キャッシュ**は
 `Storages.addCacheTargetExtension` によるオプトイン方式
 (`StorageIntf.cpp:117`) なので、案件が `.png` を登録していなければ二重常駐は

@@ -17,7 +17,7 @@
  *
  * 旧実装は中間バッファ (mBuffer) に memcpy で蓄積し、EndBitmapCompletion で
  * SDL_LockTexture + memcpy + SDL_UnlockTexture を矩形ごとに呼んでいた。
- * Switch 実機計測 (RenderStats: TexRen=200-400 ms/s) で 2 段目の Lock+memcpy が
+ * 家庭用機の実機計測 (RenderStats: TexRen=200-400 ms/s) で 2 段目の Lock+memcpy が
  * main CPU の主要消費先と判明 → 中間バッファを廃して SDL_UpdateTexture で
  * src から GPU staging に 1 段で流す形に変更 (2026-05-09)。
  *

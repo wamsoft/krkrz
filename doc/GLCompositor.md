@@ -24,10 +24,10 @@
 
 ```tjs
 var comp = new GLCompositor(window);   // ウィンドウから GL コンテキストを得る
-comp.capture(layer, function(canvas, w, h, param) {
-    // canvas は内部 Canvas。Canvas のフル API が使える
-    //   canvas.drawTexture(new Texture(bmp), ...);
-    //   canvas.beginEffect(); ...; canvas.endEffect(commands);
+comp.capture(layer, function(w, h, param) {
+    // w, h は layer のサイズ。this は comp (incontextof)。描画先の内部 Canvas は comp.canvas で、Canvas のフル API が使える
+    //   comp.canvas.drawTexture(new Texture(bmp), ...);
+    //   comp.canvas.beginEffect(); ...; comp.canvas.endEffect(commands);
 }, param, 0xff000000 /* クリア色 */);
 // layer に合成結果が書き戻されている
 ```
@@ -35,7 +35,7 @@ comp.capture(layer, function(canvas, w, h, param) {
 | メンバ | 説明 |
 |---|---|
 | `new GLCompositor(window)` | window の GL コンテキストで初期化 |
-| `capture(layer, callback, param, color)` | layer サイズの FBO を color でクリア→`callback(canvas,w,h,param)` で描画→layer へ読み戻し |
+| `capture(layer, callback, param, color)` | layer サイズの FBO を color でクリア→`callback(w,h,param)` で描画 (Canvas は `comp.canvas` で取る)→layer へ読み戻し |
 | `drawLayer(layer, a,b,c,d,tx,ty, opacity=255)` | layer をアフィン変換 (2x2=a,b,c,d + 平行移動 tx,ty) + 不透明度で現在の描画先へ描く。`capture` のコールバック内で使う |
 | `copyLayer(layer, left, top)` | layer を (left,top) にそのまま描く (`drawLayer` の平行移動版) |
 | `canvas` (RO) | 内部 Canvas。`drawTexture` / `beginEffect` / `endEffect` / クリップ等フル API |
@@ -69,7 +69,7 @@ Canvas の `DrawTexture` で描く。旧 krkrgles の同名メソッド互換。
 - `common/visual/opengl/GLCompositorIntf.{h,cpp}`
 - `Canvas::Capture(tTVPBaseBitmap*, x,y,w,h)` — TJS Bitmap を介さず Layer の
   メインイメージへ直接読み戻すオーバーロード (`CanvasIntf.{h,cpp}`)。
-- `ScriptMgnIntf.cpp` で `TVP_USE_OPENGL` 下に登録、`sources.cmake` に追加。
+- `ScriptMgnIntf.cpp` で登録 (GPU モードでは同じクラス名で `gpu/GpuCompositorIntf.cpp` の版)、`sources.cmake` に追加。
   全バリアント (WINVER/SDL/generic) 対象・新規依存なし。
 
 ## 検証状況
@@ -85,7 +85,7 @@ Canvas の `DrawTexture` で描く。旧 krkrgles の同名メソッド互換。
 **症状 (修正前)**: SDL3 ビルド (`bin/x64-windows`、画面デバイス = `SDLOGLDrawDevice`
 = GL) で GLCompositor の `capture` を毎フレーム回すと、**レイヤ書き戻しは正常なのに
 画面提示が真っ黒**になった (`-shot` で層 bitmap を CPU 合成すると絵は出る = 描画自体は
-成功、ライブ画面だけ黒)。利用例: `d:/test/vrmsys`(VRM 立ち絵) を SDL ビルドで起動。
+成功、ライブ画面だけ黒)。
 
 **根因**: SDL3 の `iTVPGLContext::GetContext` (`sdl3/environ/form.cpp` の
 `SDL3GLContext`) が別コンテキストを作らず、その時点でカレントな SDL GL コンテキストを
@@ -136,7 +136,7 @@ InitGLES 時に起きるので真の主コンテキストを捕捉できる)。�
 
 **代替手段 (引き続き有効)**: SDL/GL ビルドで単に 3D 立ち絵を出すだけなら、GLCompositor
 (オフスクリーン+readback) ではなく **OGLDrawDevice 直描き** (画面と同一 backbuffer へ直接
-描く。readback 無しで軽い。実例: `d:/test/rpgsys` の `RpgDrawDevice`) の方が適する場合がある。
+描く。readback 無しで軽い。実例: 独自の描画デバイスを作る場合) の方が適する場合がある。
 
 ## 未対応 (予定)
 
@@ -154,7 +154,7 @@ InitGLES 時に起きるので真の主コンテキストを捕捉できる)。�
 MSAA を効かせた 3D (threepp/VRM 立ち絵) の**半透明縁が premultiplied のまま読み戻ると、
 通常アルファ合成 (ltAlpha) で縁に白フリンジ**が出る。これを防ぐためのもの
 (threepp 側の VRM 輪郭 AA と組で使う。旧利用例:
-`d:/test/vrmsys/data/startup.tjs` / `tachie.tjs` の `adaptor.unpremultiply=true`)。
+`adaptor.unpremultiply=true`)。
 
 ```tjs
 comp.unpremultiply = true;   // 以後の capture 読み戻しで un-premultiply

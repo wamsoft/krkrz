@@ -99,7 +99,7 @@ size_t tTVPDefaultSystemAllocatorInfo::GetTotalFreeSize() const noexcept
 {
 	// 一般的なデスクトップ OS では malloc ヒープ内の空きを正確に知ることは難しい。
 	// 代替として、システムの空き物理メモリを返す。
-	// Switch 等のプラットフォーム固有実装ではより正確な値を返せる。
+	// 家庭用機などのプラットフォーム固有実装ではより正確な値を返せる。
 	SystemMemoryInfo sys = GetSystemMemory();
 	return sys.avail_physical;
 }

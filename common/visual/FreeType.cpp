@@ -143,6 +143,10 @@ public:
 	// ロード済みシステム/同梱フォントの face 名→storage を FontSystem へ記録する
 	// (TVPFontSystem 生成前にロードされた分の後追い記録用)
 	void RecordSystemFontStorages();
+	// storage から読み込み済みの face 名の書体番号。 無ければ -1
+	tjs_int GetFaceIndex( const tjs_string& storage, const tjs_string& facename ) const;
+	// LoadFont で読み込み済みの storage の書体に別名を付ける。 その書体が無ければ false
+	bool AddFaceAlias( const tjs_string& storage, tjs_uint index, const tjs_string& alias );
 
 	tBaseFreeTypeFace* GetFace( const tjs_string& facename, tjs_uint32 options ) const;
 	tBaseFreeTypeFace* GetDefaultFace() const;
@@ -206,7 +210,8 @@ void TVPAddSystemFontToFreeType( const tjs_string& storage, std::vector<tjs_stri
 	// 起動時 (FontSystem コンストラクタ内) は TVPFontSystem がまだ NULL のため
 	// スキップされるが、その分は TVPFlushSystemFontStorageRecords が後追い記録する
 	if( TVPFontSystem ) {
-		for( const auto& n : loaded ) TVPFontSystem->RecordLoadedFontStorage( n, storage );
+		for( const auto& n : loaded )
+			TVPFontSystem->RecordLoadedFontStorage( n, storage, FreeTypeFaceList->GetFaceIndex( storage, n ) );
 	}
 	if( faces ) faces->insert( faces->end(), loaded.begin(), loaded.end() );
 }
@@ -216,8 +221,36 @@ void tTVPFreeTypeFaceList::RecordSystemFontStorages() {
 	for( auto i = systemfaces_.begin(); i != systemfaces_.end(); i++ ) {
 		const tjs_string& st = (*i)->path.empty() ? (*i)->filename : (*i)->path;
 		if( !st.empty() && !(*i)->facename.empty() )
-			TVPFontSystem->RecordLoadedFontStorage( (*i)->facename, st );
+			TVPFontSystem->RecordLoadedFontStorage( (*i)->facename, st, (tjs_int)(*i)->index );
 	}
+}
+//---------------------------------------------------------------------------
+tjs_int tTVPFreeTypeFaceList::GetFaceIndex( const tjs_string& storage, const tjs_string& facename ) const {
+	for( const FontInfo* f : faces_ )
+		if( f->filename == storage && f->facename == facename ) return (tjs_int)f->index;
+	for( const FontInfo* f : systemfaces_ )
+		if( f->path == storage && f->facename == facename ) return (tjs_int)f->index;
+	return -1;
+}
+//---------------------------------------------------------------------------
+bool tTVPFreeTypeFaceList::AddFaceAlias( const tjs_string& storage, tjs_uint index, const tjs_string& alias ) {
+	for( const FontInfo* f : faces_ ) {
+		if( f->filename != storage || f->index != index ) continue;
+		FontInfo* info = new FontInfo( *f );
+		info->facename = alias;
+		faces_.push_back( info );
+		return true;
+	}
+	return false;
+}
+//---------------------------------------------------------------------------
+tjs_int TVPGetFreeTypeFaceIndex( const tjs_string& storage, const tjs_string& facename ) {
+	return FreeTypeFaceList ? FreeTypeFaceList->GetFaceIndex( storage, facename ) : -1;
+}
+//---------------------------------------------------------------------------
+bool TVPAddFreeTypeFaceAlias( const tjs_string& storage, tjs_int faceIndex, const tjs_string& alias ) {
+	return FreeTypeFaceList && faceIndex >= 0 &&
+		FreeTypeFaceList->AddFaceAlias( storage, (tjs_uint)faceIndex, alias );
 }
 //---------------------------------------------------------------------------
 // FontSystem 生成前にロードされたシステム/同梱フォントの名前→storage を

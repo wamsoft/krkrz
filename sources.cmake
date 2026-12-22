@@ -93,7 +93,13 @@ common/base/ScriptMgnIntf.cpp
 common/base/StorageIntf.cpp
 common/base/SysInitIntf.cpp
 common/base/UserConfig.h
-common/base/UserConfigWeb.cpp
+common/base/AboutPage.h
+common/base/UserConfigModel.cpp
+common/base/UserConfigScreen.cpp
+common/base/PocketScreen.cpp
+common/base/AboutScreen.cpp
+common/base/UserConfig.cpp
+common/base/AboutPage.cpp
 common/base/SystemIntf.cpp
 common/base/TextStream.cpp
 common/base/UtilStreams.cpp
@@ -181,6 +187,8 @@ common/visual/ImageFunction.cpp
 common/visual/LayerBitmapImpl.cpp
 common/visual/LayerBitmapIntf.cpp
 common/visual/LayerIntf.cpp
+common/visual/CanvasText.h
+common/visual/CanvasText.cpp
 common/visual/LayerManager.cpp
 common/visual/LayerTreeOwnerImpl.cpp
 common/visual/LoadJPEG.cpp
@@ -197,7 +205,10 @@ common/visual/tvpgl.c
 common/visual/cpu_detect.cpp
 common/visual/VideoOvlIntf.cpp
 common/visual/WindowIntf.cpp
+common/visual/ScreenCover.cpp
+common/visual/ScreenCover.h
 common/visual/KeyRepeat.cpp
+common/visual/GpuPluginIntf.h
 common/visual/gl/blend_function.cpp
 common/visual/gl/ResampleImage.cpp
 common/visual/gl/WeightFunctor.cpp
@@ -279,6 +290,7 @@ common/visual/opengl/Matrix32Intf.cpp
 common/visual/opengl/Matrix44Intf.cpp
 common/visual/opengl/MemoryOverlayGL.cpp
 common/visual/opengl/PadOverlayGL.cpp
+common/visual/opengl/ScreenCoverGL.cpp
 common/visual/opengl/OffscreenIntf.cpp
 common/visual/opengl/OpenGLError.cpp
 common/visual/opengl/ShaderProgramIntf.cpp
@@ -320,6 +332,7 @@ win32/base/SusieArchive.cpp
 win32/base/ScriptMgnImpl.cpp
 win32/base/StorageImpl.cpp
 win32/base/ResourceBinaryMedia.cpp
+win32/base/PocketScreenWindow.cpp
 win32/base/SysInitImpl.cpp
 win32/base/SystemImpl.cpp
 win32/msg/MsgImpl.cpp
@@ -427,7 +440,6 @@ win32/environ/DetectCPU.cpp
 # sound 系 SIMD (cross-platform)。
 # 画像処理 SIMD の KRKRZ_SRC_X86_GRAPHICS_SIMD / KRKRZ_SRC_ARM_GRAPHICS_SIMD
 # と同じ構造。Linux/macOS x86_64 でも KRKRZ_TARGET_X86 経由で自動 wired。
-# sound NEON は Phase SB2 で実装予定 (現状空 list)。
 # ----------------------------------------------------------------------------
 set( KRKRZ_SRC_X86_SOUND_SIMD
 common/sound/MathAlgorithms_SSE.cpp
@@ -568,6 +580,7 @@ endif()
 
 set(KRKRZ_SRC_SDL3
 	sdl3/base/FileImpl.cpp
+	sdl3/base/PocketScreenWindow.cpp
 	sdl3/base/SDL3KirikiriIOStream.cpp
 	sdl3/base/SDL3KirikiriIOStream.h
 	sdl3/base/SDL3KirikiriStorage.cpp
@@ -575,6 +588,8 @@ set(KRKRZ_SRC_SDL3
 	sdl3/base/storage.cpp
 	sdl3/environ/app.cpp
 	sdl3/environ/app.h
+	sdl3/environ/BootError.cpp
+	sdl3/environ/BootError.h
 	sdl3/environ/form.cpp
 #	sdl3/environ/joystick.cpp
 	sdl3/environ/key.cpp
@@ -603,15 +618,40 @@ list(APPEND KRKRZ_SRC_SDL3
 )
 endif()
 
+# プラグインへ GPU を渡す口 (common/visual/GpuPluginIntf.h)。tp_stub の関数はどのビルドにも要る。
+# - GPU モード: 下の KRKRZ_CANVAS_GPU の組 (kzgpu の SDL_GPU 実装)
+# - OpenGL 版: 2D メッシュの描画だけを GL で実装する (GLMesh2D.cpp。関数表の型に kzgpu の純 C ヘッダーを使う)
+# - どちらでもない: 「GPU 無し」を返す実装
+if (KRKRZ_USE_OPENGL AND NOT KRKRZ_CANVAS_GPU AND EXISTS "${KRKRZ_KZGPU_DIR}/include/kzgpu/kzgpu_host_api.h")
+list(APPEND KRKRZ_SRC_OPENGL
+	common/visual/opengl/GLMesh2D.cpp
+	common/visual/opengl/GLMesh2D.h
+	common/visual/opengl/GpuPluginGL.cpp
+)
+list(APPEND KRKRZ_INC ${KRKRZ_KZGPU_DIR}/include/kzgpu)
+# Elements のダイアログを GLMesh2D で描く (OGLDialogRenderer の命令の経路)
+list(APPEND KRKRZ_DEFINES KRKRZ_HAS_GLMESH2D)
+elseif (NOT KRKRZ_CANVAS_GPU)
+if (KRKRZ_USE_OPENGL)
+	message(STATUS "kzgpu not found at ${KRKRZ_KZGPU_DIR}: 2D mesh drawing for plugins (TVPGpuDrawMesh2D) is disabled on the OpenGL build")
+endif()
+list(APPEND KRKRZ_SRC common/visual/GpuPluginStub.cpp)
+endif()
+
 # Canvas 系クラスの GPU 版 (SDL_GPU)。OpenGL 版とは排他 (CMakeLists.txt の KRKRZ_CANVAS_GPU)
 if (KRKRZ_CANVAS_GPU)
+# デバイス抽象・シェーダーパック・組み込みシェーダー・2D メッシュ・プラグイン向け関数表は
+# SDL_GPU 共通部 kzgpu (KRKRZ_KZGPU_DIR。CMakeLists.txt) のものを本体に直接組み込む
 list(APPEND KRKRZ_SRC_SDL3
-	common/visual/gpu/GpuDevice.cpp
-	common/visual/gpu/GpuDevice.h
-	common/visual/gpu/GpuShaderLibrary.cpp
-	common/visual/gpu/GpuShaderLibrary.h
-	common/visual/gpu/GpuBuiltinShaders.inc
-	common/visual/gpu/GpuBuiltinShadersDXIL.inc
+	${KRKRZ_KZGPU_DIR}/src/GpuHost.cpp
+	${KRKRZ_KZGPU_DIR}/src/GpuDevice.cpp
+	${KRKRZ_KZGPU_DIR}/src/GpuDeviceSDL.cpp
+	${KRKRZ_KZGPU_DIR}/src/GpuShaderLibrary.cpp
+	${KRKRZ_KZGPU_DIR}/src/GpuShaderProgram.cpp
+	${KRKRZ_KZGPU_DIR}/src/GpuMesh2D.cpp
+	${KRKRZ_KZGPU_DIR}/src/GpuHostApi.cpp
+	common/visual/gpu/GpuHostKrkrz.cpp
+	common/visual/gpu/GpuPluginIntf.cpp
 	common/visual/gpu/GpuCanvasIntf.h
 	common/visual/gpu/GpuTextureIntf.cpp
 	common/visual/gpu/GpuVertexIntf.cpp
@@ -619,18 +659,23 @@ list(APPEND KRKRZ_SRC_SDL3
 	common/visual/gpu/GpuCanvasIntf.cpp
 	common/visual/gpu/GpuCompositorIntf.cpp
 	common/visual/gpu/GpuCompositorIntf.h
+	common/visual/gpu/GpuCanvasMesh2D.cpp
 	common/visual/opengl/Matrix32Intf.cpp
 	common/visual/opengl/Matrix44Intf.cpp
 	common/visual/opengl/EffectCommand.cpp
 	common/visual/opengl/EffectCommand.h
 	common/visual/opengl/TextureLayerTreeOwner.cpp
 	common/visual/opengl/TextureLayerTreeOwner.h
-	sdl3/visual/GpuDeviceSDL.cpp
-	sdl3/visual/GpuDeviceSDL.h
 	sdl3/visual/SDLGpuDrawDevice.cpp
 	sdl3/visual/SDLGpuDrawDevice.h
 )
-list(APPEND KRKRZ_INC common/visual/gpu)
+if (KRKRZ_USE_ELEMENTS)
+	list(APPEND KRKRZ_SRC_SDL3
+		sdl3/visual/SDLGpuDialogRenderer.cpp
+		sdl3/visual/SDLGpuDialogRenderer.h
+	)
+endif()
+list(APPEND KRKRZ_INC common/visual/gpu ${KRKRZ_KZGPU_DIR}/include/kzgpu)
 list(APPEND KRKRZ_DEFINES TVP_USE_GPU_CANVAS)
 endif()
 
@@ -655,6 +700,10 @@ if (KRKRZ_USE_ELEMENTS)
 		common/visual/elements/DialogRenderer.h
 		common/visual/elements/ElementsDialogManager.cpp
 		common/visual/elements/ElementsDialogManager.h
+		# GPU 版 (命令の経路) の共通部: 図形を三角形に分ける / 命令を 2D メッシュに積む
+		common/visual/elements/ElementsShapeMesh.cpp
+		common/visual/elements/ElementsShapeMesh.h
+		common/visual/elements/ElementsMeshSink.h
 		# 出力先 (overlay / ホストのレイヤ) に依らない共通部。
 		# ElementsInputMap.h = VK / マウス → cycfi 中立入力型の対応表 (ヘッダのみ)。
 		# ElementsSessionBuild = 画面 JSON → overlay_session の組み立て。
@@ -679,6 +728,13 @@ if (KRKRZ_USE_ELEMENTS)
 		# Elements の矩形テキスト折返し (text_area) を glyphware layoutBlock で
 		# 実装する block_text_backend。本体 drawShapedTextArea と折返しが揃う。
 		common/visual/elements/BlockTextBackend.cpp
+		# 文字の塗りを glyphware のグリフビットマップで行う text_backend (試作、
+		# KRKRZ_ELEMENTS_TEXT=gw で有効。doc/ElementsVectorRendering.md)
+		common/visual/elements/GlyphwareTextBackend.cpp
+		# フォント登録・文字の配置・文字の寸法を glyphware で直接行う (ThorVG の
+		# ブリッジを経ない。elements の font_backend / glyph_layout_backend へ差し込む)
+		common/visual/elements/GlyphwareElementsFonts.cpp
+		common/visual/elements/GlyphwareElementsFonts.h
 		common/visual/elements/VariantJsonUtil.cpp
 		common/visual/elements/VariantJsonUtil.h
 		# SDL 拡張プラグイン向け C ABI サービス (tp_stub プラグインから
@@ -712,34 +768,6 @@ if (KRKRZ_USE_ELEMENTS)
 	list(APPEND KRKRZ_SRC_WIN32
 		${KRKRZ_SRC_ELEMENTS}
 	)
-	# エージェント駆動制御 API (REPL / -replfile から入力注入・キャプチャ・
-	# ダイアログ制御)。 dialogs()/dialogClick()/dialogTree() 等が
-	# ElementsDialogManager を直接呼ぶため Elements 依存。 よって ELEMENTS と
-	# REPL の両方が有効なときだけビルドする (ScriptMgnIntf の Agent 登録も
-	# #if defined(KRKRZ_HAS_ELEMENTS) && defined(KRKRZ_USE_REPL) で二重ガード)。
-	# 画面キャプチャ実体 (ScreenCapture.cpp) は Elements 非依存なので上の
-	# KRKRZ_REPL ブロック (KRKRZ_SRC) 側に移動済み。
-	# Agent クラス本体は common 化 (SDL3 / WINVER 両対応)。入力注入だけ AgentInput
-	# seam でプラットフォーム分離する (sdl3 = SendMouseMessage/SendMessage、
-	# win32 = OnMouse*/OnKey*)。ダイアログ制御・text・captureScreen は共通。
-	# web 専用ビルド (KRKRZ_REPL_WEB のみ) でも KRKRZ_USE_REPL が立ち、
-	# ScriptMgnIntf が #if defined(KRKRZ_HAS_ELEMENTS) && defined(KRKRZ_USE_REPL)
-	# で Agent 登録を参照するため、REPL コア有効時は常にビルドする。
-	if (KRKRZ_REPL_CORE)
-		list(APPEND KRKRZ_SRC
-			common/environ/AgentControlIntf.cpp
-			common/environ/AgentControlIntf.h
-			common/environ/AgentInput.h
-		)
-		# generic seam は SDL3 / LIB 両ビルドで使う generic form (SendMouseMessage) 依存
-		# なので KRKRZ_SRC_GENERIC 側 (SDL は GENERIC+SDL3 を両方リンクする)。
-		list(APPEND KRKRZ_SRC_GENERIC
-			generic/environ/AgentInput.cpp
-		)
-		list(APPEND KRKRZ_SRC_WIN32
-			win32/environ/AgentInput.cpp
-		)
-	endif()
 	# cycfi::elements / elements_modal のリンクは CMakeLists.txt の共有ブロック
 	# (KRKRZ_LIB_ELEMENTS) で WIN / SDL 両 variant に対して行う。
 	# elements_modal は elements リポ管轄 (external/elements/external/elements_modal)
@@ -761,6 +789,8 @@ if (KRKRZ_USE_ELEMENTS)
 		common/visual/elements/PanelIntf.cpp
 		common/visual/elements/StoragesResourceLoader.cpp
 		common/visual/elements/BlockTextBackend.cpp
+		common/visual/elements/GlyphwareTextBackend.cpp
+		common/visual/elements/GlyphwareElementsFonts.cpp
 		sdl3/visual/SDLElementsModalRunner.cpp
 		PROPERTIES CXX_STANDARD 20
 	)
@@ -773,6 +803,36 @@ if (KRKRZ_USE_ELEMENTS)
 	endif()
 endif()
 
+# エージェント駆動制御 API (REPL / -replfile から入力注入・キャプチャ・
+# ダイアログ制御)。 REPL が有効なら Elements の有無によらずビルド・登録する
+# (ScriptMgnIntf の Agent 登録は #ifdef KRKRZ_USE_REPL)。
+# ElementsDialogManager を呼ぶ dialogs()/dialogClick()/dialogTree()/a11y* 等
+# だけ AgentControlIntf.cpp 内で #ifdef KRKRZ_HAS_ELEMENTS し、 Elements なしの
+# ビルドでは入力注入・ignoreRealMouse・captureScreen 等だけの Agent になる。
+# 画面キャプチャ実体 (ScreenCapture.cpp) は Elements 非依存なので上の
+# KRKRZ_REPL ブロック (KRKRZ_SRC) 側に移動済み。
+# Agent クラス本体は common 化 (SDL3 / WINVER 両対応)。入力注入だけ AgentInput
+# seam でプラットフォーム分離する (sdl3 = SendMouseMessage/SendMessage、
+# win32 = OnMouse*/OnKey*)。ダイアログ制御・text・captureScreen は共通。
+# web 専用ビルド (KRKRZ_REPL_WEB のみ) でも KRKRZ_USE_REPL が立ち、
+# ScriptMgnIntf が #ifdef KRKRZ_USE_REPL で Agent 登録を参照するため、
+# REPL コア有効時は常にビルドする。
+if (KRKRZ_REPL_CORE)
+	list(APPEND KRKRZ_SRC
+		common/environ/AgentControlIntf.cpp
+		common/environ/AgentControlIntf.h
+		common/environ/AgentInput.h
+	)
+	# generic seam は SDL3 / LIB 両ビルドで使う generic form (SendMouseMessage) 依存
+	# なので KRKRZ_SRC_GENERIC 側 (SDL は GENERIC+SDL3 を両方リンクする)。
+	list(APPEND KRKRZ_SRC_GENERIC
+		generic/environ/AgentInput.cpp
+	)
+	list(APPEND KRKRZ_SRC_WIN32
+		win32/environ/AgentInput.cpp
+	)
+endif()
+
 list(APPEND KRKRZ_SRC_WIN32
 	common/sound/AudioStream.cpp
 	# Phase1-2: WaveSoundBuffer を miniaudio(QueueSoundBuffer) 化するため WINVER にも追加
@@ -780,7 +840,7 @@ list(APPEND KRKRZ_SRC_WIN32
 	common/sound/SoundEventThread.cpp
 	common/sound/QueueSoundBufferImpl.cpp
 )
-# KRKRZ_AUDIO_PLATFORM_OVERRIDE が立っている場合 (例: NX/Ounce) は
+# KRKRZ_AUDIO_PLATFORM_OVERRIDE が立っている場合 (例: 家庭用機) は
 # 機種専用の iTVPAudioStream 実装を使うので、miniaudio + SDL3 audio device 経由の
 # generic 経路 (common/sound/AudioStream.cpp + sdl3/sound/audio.cpp) は除外する。
 if (NOT KRKRZ_AUDIO_PLATFORM_OVERRIDE)
@@ -836,6 +896,8 @@ elseif(APPLE)
 	if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 		# Cocoa 補助 (SDL3 の Cocoa バックエンドに無いウィンドウ装飾の厚み取得)
 		list(APPEND KRKRZ_SRC_SDL3 sdl3/environ/macwindow.mm)
+		# OS のフォントの一覧 (CoreText)
+		list(APPEND KRKRZ_SRC_SDL3 generic/environ/SystemFontListMac.cpp)
 	endif()
 elseif(ANDROID)
 	list(APPEND KRKRZ_SRC_SDL3
@@ -843,6 +905,7 @@ elseif(ANDROID)
 		${KRKRZ_SRC_MOVIE}
 		generic/app/andres.cpp
 		sdl3/utils/ThreadImpl.cpp
+		sdl3/environ/A11yAndroid.cpp
 	)
 elseif(EMSCRIPTEN)
 	# wasm: リソースは既定で外部 (MEMFS /resource へ preload、file:// 読み)。

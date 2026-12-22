@@ -81,9 +81,11 @@
 // KRKRZ_REPL=OFF (= KRKRZ_USE_REPL 未定義) では完全に除外される。
 // 実装は common/environ/AgentControlIntf.cpp (SDL3 / WINVER 両対応)。入力注入は
 // AgentInput seam (sdl3/win32 の AgentInput.cpp) 経由でプラットフォーム分離、
-// captureScreen / ダイアログ制御は共通。
+// captureScreen / ダイアログ制御は共通。 Elements なし (KRKRZ_USE_ELEMENTS=OFF)
+// でも入力注入・キャプチャのために登録し、 ダイアログ / 読み上げ系メソッドだけが
+// 無くなる (AgentControlIntf.cpp 側で #ifdef KRKRZ_HAS_ELEMENTS)。
 // include パス非依存のため前方宣言。
-#if defined(KRKRZ_HAS_ELEMENTS) && defined(KRKRZ_USE_REPL)
+#ifdef KRKRZ_USE_REPL
 extern tTJSNativeClass* TVPCreateNativeClass_Agent();
 #endif
 // WebServer クラス (-replweb サーバへのハンドラ登録口)。KRKRZ_REPL_WEB=OFF では
@@ -266,7 +268,7 @@ void TVPInitScriptEngine()
 	// Elements の画面をホストのレイヤへ描くパネル (overlay の ElementsDialog とは別枠)
 	REGISTER_OBJECT(ElementsPanel, TVPCreateNativeClass_ElementsPanel());
 #endif
-#if defined(KRKRZ_HAS_ELEMENTS) && defined(KRKRZ_USE_REPL)
+#ifdef KRKRZ_USE_REPL
 	REGISTER_OBJECT(Agent, TVPCreateNativeClass_Agent());
 #endif
 #ifdef KRKRZ_REPL_WEB

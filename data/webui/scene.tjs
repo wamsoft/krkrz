@@ -119,7 +119,11 @@ class WebUIScene extends DemoScene
                       "core/webui/web/", "../core/webui/web/",
                       "../../src/core/data/webui/web/" ];
         for (var i = 0; i < cands.count; i++) {
-            if (Storages.isExistentStorage(cands[i] + "index.html")) return cands[i];
+            // xp3 の中から起動すると "../" で始まる候補は «無い» ではなく例外になる
+            try {
+                if (Storages.isExistentStorage(cands[i] + "index.html")) return cands[i];
+            } catch (e) {
+            }
         }
         return "";
     }

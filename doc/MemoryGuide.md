@@ -63,7 +63,7 @@ System.resetMemoryPeak();
 
 // システムアロケータ情報を Dictionary で取得
 //   コンソール機等のプラットフォーム固有実装を含む
-//   (一般 OS では OS API 経由の値が、Switch 等ではプラットフォーム allocator
+//   (一般 OS では OS API 経由の値が、家庭用機ではプラットフォーム allocator
 //    が返す値が入る)
 var info = System.getSystemAllocatorInfo();
 // %[
@@ -125,9 +125,9 @@ CLI と `config.cf` の両方で指定可能。
 | `-cachelistonexit=<m>` | 終了時にキャッシュ一覧をダンプ (`file`/`image`/`all`/`none`) |
 | `-memoverlay=1` | 起動時から画面オーバレイ ON (描画は OGL 系 / SDL の DrawDevice) |
 | `-krkrzpoolsize=N` | Krkrz pool 容量 (MB)。`none`/`off`/`0` で pool 無効化 (= stats のみ) |
-| `-filepoolsize=N` | File pool 容量 (MB)。`none`/`off`/`0` で BasicFileAllocator (raw malloc) にフォールバック (既定 512MB) |
+| `-filepoolsize=N` | File pool 容量 (MB)。`none`/`off`/`0` で BasicFileAllocator (raw malloc) にフォールバック (既定は 64bit で 256MB、32bit で 64MB) |
 | `-bitmappoolsize=N` | Bitmap pool 容量 (MB)。`none`/`off`/`0` で raw malloc にフォールバック |
-| `-soundpoolsize=N` | Sound pool 容量 (MB)。`none`/`off`/`0` で BasicSoundAllocator にフォールバック (既定 128MB) |
+| `-soundpoolsize=N` | Sound pool 容量 (MB)。`none`/`off`/`0` で BasicSoundAllocator にフォールバック (既定 16MB) |
 | `-sdlpoolsize=N` | SDL pool 容量 (MB)。`KRKRZ_SDLMEMORY_STAT=ON` ビルドのみ有効 |
 | `-memstatsite=<段数>` | 確保ごとにスタックを取り、呼び出し元別に生存バイト / 件数を数える (`yes` = 16 段、1〜32)。`KRKRZ_ENABLE_MEMSTAT_DETAIL=ON` ビルドのみ。重いので調査専用 |
 | `-lazyarraymember=yes` | Array のメソッドをインスタンスへコピーせずクラスから引く (空配列 1 個 約 3KB → ほぼ 0)。既定 `no`。挙動差は [MemoryDesign.md](MemoryDesign.md) §8.5 |
@@ -172,7 +172,7 @@ MemoryAllocator [FileAllocator] cap=200.00MB used=148.32MB peak=185.40MB
   tag[FileCache] alloc=18432 free=18261 used=148.32MB total_alloc=2.30GB total_freed=2.15GB
 
 MemoryAllocator [BitmapAllocator] cap=512.00MB used=312.45MB peak=410.23MB ...
-MemoryAllocator [SoundAllocator]  cap=128.00MB used=12.34MB peak=18.20MB ...
+MemoryAllocator [SoundAllocator]  cap=16.00MB used=8.34MB peak=12.20MB ...
 
 GlobalAlloc[Krkrz] live=156.78MB peak=178.42MB total_alloc=12.34GB total_freed=12.18GB
                    alloc_n=8429183 free_n=8392812
@@ -299,7 +299,7 @@ DrwT NT=46% wait=2.1ms                  ← KRKRZ_DRAW_STATS=ON のみ
 
 ## 9. ImageCache の自動有効化
 
-`SystemLimit` (= TJS グローバル `System.imageCacheLimit`) が **0 でない**
+`SystemLimit` (= TJS グローバル `System.graphicCacheLimit`) が **0 でない**
 ときに ImageCache が有効化される。デフォルトは BitmapAllocator pool capacity
 に揃えられる (例: 512 MB pool なら 512 MB)。
 
@@ -307,10 +307,10 @@ DrwT NT=46% wait=2.1ms                  ← KRKRZ_DRAW_STATS=ON のみ
 
 ```tjs
 // 制限を 256 MB に
-System.imageCacheLimit = 256 * 1024 * 1024;
+System.graphicCacheLimit = 256 * 1024 * 1024;
 
 // 無効化 (= 既存挙動、毎回 decode し直し)
-System.imageCacheLimit = 0;
+System.graphicCacheLimit = 0;
 
 // pin (load + 解放させない) / unpin
 Storages.pinCache("path/to/image.png");
@@ -340,7 +340,7 @@ CMake gate が OFF (例: `-DMASTER=ON` ビルドや明示 `-DKRKRZ_ENABLE_*=OFF`
 
 ### 10.4 メモリオーバレイが表示されない
 
-WINVER ビルドでは表示されない (flag のみ立つ)。SDL3 ビルドで確認。
+WINVER の既定の描画デバイス (BasicDrawDevice) では表示されない (flag のみ立つ)。SDL3 ビルドか、OGLDrawDevice に切り替えて確認。
 GL context が確立する前は何も出ない (起動直後の数フレーム)。
 
 ### 10.5 周期ダンプの結果が console に出ない

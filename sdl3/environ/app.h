@@ -26,7 +26,7 @@ protected:
 	bool mStartupDisplayApplied;		//< -display= 指定ディスプレイへの初回配置が済んだか
 	//! 論理サーフェスのサイズ (0 = 実ウィンドウに追従)。
 	//! コンソールのように常にフルスクリーンで、 実フレームバッファが
-	//! ディスプレイ解像度 (PS5 なら 4K) になる環境では、 描画の基準面は
+	//! ディスプレイ解像度 (一部の家庭用機なら 4K) になる環境では、 描画の基準面は
 	//! 生成時に要求した論理サイズに固定する。 実サイズへの引き伸ばしは
 	//! SDL_SetRenderLogicalPresentation が行う。
 	int mFixedSurfaceWidth, mFixedSurfaceHeight;
@@ -222,8 +222,7 @@ public:
 
 	// user:// (セーブデータ) のストレージメディアをプラットフォーム側で
 	// 差し替えるためのフック。nullptr を返すと従来どおり SDL user storage を使う。
-	// PS5 はセーブデータのマウント寿命/トランザクション管理のため専用実装を返す
-	// (ps5/doc/SaveData.md)。
+	// 一部の家庭用機はセーブデータのマウント寿命/トランザクション管理のため専用実装を返す
 	virtual class iTVPStorageMedia2 * CreateUserStorageMedia(
 		const char *orgname, const char *appname) { return nullptr; }
 
@@ -262,7 +261,7 @@ public:
 
 	// このプラットフォームのタグ指定 (';' 区切り、「一般 → 具体」順)。
 	// 機種名を本体に持たないための口で、機種依存部の派生クラスが override する。
-	// 例) Switch 後継機なら "switch;switch2" を返すと、config_switch.cf の
+	// 例) 後継機なら "switch;switch2" を返すと、config_switch.cf の
 	//     共通設定に config_switch2.cf の個別設定を重ねられる。
 	virtual const char *getPlatformTagSpec() const;
 
@@ -271,7 +270,7 @@ public:
 
 	// 本体の表示言語 (BCP-47)。 SDL の SDL_GetPreferredLocales() を既定実装に
 	// する (Windows / Linux / macOS / Android で機能する)。 SDL の locale
-	// バックエンドを持たない機種 (NX / PS5) は派生クラスで override する。
+	// バックエンドを持たない機種 (家庭用機) は派生クラスで override する。
 	virtual std::string GetSystemLanguage() const override;
 
 	// アプリ処理用の WindowForm 実装を返す
@@ -313,6 +312,18 @@ public:
 	virtual bool ConfirmYesNo(const tjs_string& string, const tjs_string& caption) override;
 	virtual int Choose(const tjs_string& string, const tjs_string& caption,
 		const std::vector<tjs_string>& choices, int def) override;
+
+	// --- 層1: プラットフォームのシステムダイアログ -----------------------
+	// ウィンドウにも描画にも依存しない受け皿。 MessageDlg / ConfirmYesNo は
+	//   層3 (Elements overlay) → 層1 (ここ) → 層0 (ログ)
+	// の順に落ちる。 既定は SDL の message box。 家庭用機の
+	// video driver には ShowMessageBox の実装が無いので、 各機のシステムダイアログで override する。
+	//   戻り値 false = このプラットフォームでは出せなかった
+	//                  (呼出側は層0 = ログだけに落とす)
+	virtual bool NativeMessageDlg(const tjs_string& string,
+		const tjs_string& caption, int type);
+	virtual bool NativeConfirmYesNo(const tjs_string& string,
+		const tjs_string& caption, bool& yes);
 
 	// テキスト入力 (System.inputString)。既定は Elements 実装。OS のソフトウェア
 	// キーボード等へ差し替えたいプラットフォームはこのメソッドを override する。

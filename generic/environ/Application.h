@@ -155,6 +155,17 @@ public:
 	tTVPApplication();
 	virtual ~tTVPApplication();
 
+	/**
+	 * 画像読込みスレッドを止める (破棄はデストラクタ)。終了処理用。
+	 * TVPSystemUninit の先頭 (TVPBeforeSystemUninit) から呼ぶ
+	 */
+	void StopImageLoadThread();
+	/**
+	 * ファイルキャッシュのスレッドを止めて終わるのを待つ (破棄はデストラクタ)。終了処理用。
+	 * TVPSystemUninit の先頭 (TVPBeforeSystemUninit) から呼ぶ
+	 */
+	void StopFileCacheThread();
+
 	TTVPWindowForm *MainWindowForm() const { return windows_.size() > 0 ? windows_[0] : nullptr; }
 
 public:
@@ -217,6 +228,12 @@ public:
 	// 「初回スクリプトロード完了」まで維持して閉じる用途 (wasm は HTML
 	// オーバーレイ、nx 等は splash)。既定は何もしない
 	virtual void OnStartupScriptDone() {}
+
+	// ソケット API (socket / bind …) を使える状態にする。本体の HTTP サーバ
+	// (-replweb / WebServer.start) が最初のソケットを作る直前にメインスレッドで
+	// 呼ぶ。使う前に明示の初期化が要る環境だけ上書きする (二度目以降は何もせず
+	// true を返すこと)。false を返すとサーバは起動しない。既定は何もしない
+	virtual bool EnsureSocketReady() { return true; }
 
 	void addEventHandler( AppEventInterface* handler );
 	void removeEventHandler( AppEventInterface* handler );
@@ -525,8 +542,8 @@ public:
 	// 取得できない環境は空文字を返す (呼び出し側でゲーム既定へフォールバック)。
 	//
 	// ★ 旧 getLangName プラグインの置き換え。 プラグイン版は Win が英語の
-	//    言語名 ("Japanese")、 NX がコード ("ja"/"cn"/"tw") と戻り値が
-	//    不揃いで、 PS5 は実装が無く "ja" 固定だった。 こちらは全機種で
+	//    言語名 ("Japanese")、 ほかの機種がコード ("ja"/"cn"/"tw") や
+	//    "ja" 固定と、 戻り値が不揃いだった。 こちらは全機種で
 	//    BCP-47 に統一する。
 	virtual std::string GetSystemLanguage() const { return std::string(); }
 

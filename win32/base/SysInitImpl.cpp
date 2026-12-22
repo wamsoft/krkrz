@@ -46,6 +46,7 @@
 #include "resource.h"
 #include "UserConfig.h"
 #include "TVPScreen.h"
+#include "WinConsole.h"           // TVPWriteStdOutText (-printdatapath)
 
 #pragma comment(lib, "mpr")
 
@@ -1917,7 +1918,9 @@ bool TVPCheckPrintDataPath()
 		if(!TJS_strcmp(_wargv[i], TJS_W("-printdatapath"))) // this does not refer TVPGetCommandLine
 		{
 			TVPInitProgramArgumentsAndDataPath(true);
-			wprintf(L"%s\n", (wchar_t*)TVPNativeDataPath.c_str());
+			// wprintf は CRT のロケール (既定 "C") で変換するので日本語のパスが '?' になる。
+			// コンソールなら UTF-16 のまま、パイプ / リダイレクトなら UTF-8 で書く
+			TVPWriteStdOutText((TVPNativeDataPath + TJS_W("\n")).c_str());
 
 			return true; // processed
 		}

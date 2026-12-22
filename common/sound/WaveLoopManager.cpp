@@ -297,6 +297,10 @@ void tTVPWaveLoopManager::Decode(void *dest, tjs_uint samples, tjs_uint &written
 	tjs_uint8 *d = (tjs_uint8*)dest;
 
 	tjs_int give_up_count = 0;
+	// state at the last rewind, to detect rewinding forever without any output
+	tjs_int64 rewound_at = -1; // value of 'written'
+	tjs_int rewound_flags[TVP_WL_MAX_FLAGS];
+	tjs_int stalled_rewinds = 0;
 
 	std::deque<tTVPWaveLabel> labels;
 
@@ -404,6 +408,11 @@ void tTVPWaveLoopManager::Decode(void *dest, tjs_uint samples, tjs_uint &written
 						Decoder->Render((void*)src2,
 							before_count + after_count, decoded2);
 
+						// the decoder may return fewer samples than requested
+						// at the end of the sound; make the rest silent
+						FillSilence(src1, decoded1, before_count + after_count);
+						FillSilence(src2, decoded2, before_count + after_count);
+
 						// perform crossfade
 						tjs_int after_offset =
 							before_count * Format->BytesPerSample * Format->Channels;
@@ -493,6 +502,27 @@ void tTVPWaveLoopManager::Decode(void *dest, tjs_uint samples, tjs_uint &written
 					// already rewinded; must be an error
 					break;
 				}
+				{
+					volatile tTJSCriticalSectionHolder CS(FlagsCS);
+					if(rewound_at == (tjs_int64)written)
+					{
+						// no samples were produced since the last rewind
+						// (eg. a link from the start to the end of the sound).
+						// If the flags are also the same, this will never end.
+						// Labels at the end of the sound may change the flags and
+						// let the decoding go on; allow as many retries as
+						// a flag needs to count up to its maximum.
+						if(!memcmp(rewound_flags, Flags, sizeof(Flags)) ||
+							++stalled_rewinds > TVP_WL_MAX_FLAG_VALUE)
+							break; // give up decoding
+					}
+					else
+					{
+						stalled_rewinds = 0;
+					}
+					memcpy(rewound_flags, Flags, sizeof(Flags));
+				}
+				rewound_at = written;
 				Position = 0;
 				Decoder->SetPosition(0);
 			}
@@ -719,6 +749,18 @@ void tTVPWaveLoopManager::DoCrossFade(void *dest, void *src1,
 				ratiostart, ratioend, samples, Format->Channels);
 		}
 	}
+}
+//---------------------------------------------------------------------------
+void tTVPWaveLoopManager::FillSilence(tjs_uint8 *buf, tjs_uint decoded,
+	tjs_int samples)
+{
+	// fill samples in [decoded, samples) with silence
+	if((tjs_int64)decoded >= samples) return; // nothing to do
+
+	const size_t unit = Format->BytesPerSample * Format->Channels;
+	// 8bit PCM is unsigned; its center is 0x80
+	const int silence = (!Format->IsFloat && Format->BytesPerSample == 1) ? 0x80 : 0;
+	memset(buf + decoded * unit, silence, (samples - decoded) * unit);
 }
 //---------------------------------------------------------------------------
 void tTVPWaveLoopManager::ClearCrossFadeInformation()

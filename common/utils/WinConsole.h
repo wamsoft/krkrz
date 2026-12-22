@@ -29,4 +29,7 @@ bool TVPIsAttachedWindowsConsole();
 // 非 Windows では UTF-8 に変換して stdout へ書く。
 void TVPWriteStdOutText(const tjs_char *text);
 
+// 同じく標準エラー出力へ書き出す。
+void TVPWriteStdErrText(const tjs_char *text);
+
 #endif

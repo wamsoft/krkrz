@@ -25,6 +25,7 @@
 #include "DebugIntf.h"       // TVPAddImportantLog
 #include "CharacterSet.h"    // TVPUtf16ToUtf8 / TVPUtf8ToUtf16
 #include "StorageIntf.h"     // TVPCreateStream (静的配信のストレージ読込)
+#include "Application.h"     // Application->EnsureSocketReady
 #include "tjsDictionary.h"   // TJSCreateDictionaryObject (ハンドラ req 辞書)
 
 // URL を OS 既定ブラウザで開く (Windows=ShellExecute / SDL=SDL_OpenURL)。
@@ -1387,6 +1388,12 @@ void StartOn(const std::string& host_in, int port)
 	WSADATA wsa;
 	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
 		TVPAddImportantLog(TJS_W("ReplWebServer: WSAStartup failed"));
+		return;
+	}
+#else
+	// 初期化せずにソケットを使うとプロセスごと落ちる環境がある
+	if (Application && !Application->EnsureSocketReady()) {
+		TVPAddImportantLog(TJS_W("ReplWebServer: socket library is not available"));
 		return;
 	}
 #endif

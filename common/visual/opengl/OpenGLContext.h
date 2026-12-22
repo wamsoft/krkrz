@@ -20,5 +20,12 @@ public:
     static iTVPGLContext *GetContext(void *nativeWindow, bool separateShared = false);
 };
 
+// GL の資源 (テクスチャ・シェーダなど) を共有する範囲の番号。カレントのコンテキストが
+// 属するものを返す。コンテキストを作り直すと新しい番号になり、前の番号は二度と使わない。
+// 資源をプロセスで 1 つだけ持つ側は、番号が変わったら作り直すこと
+unsigned int TVPGLGetShareGroup();
+unsigned int TVPGLNewShareGroup();              // 新しい番号を取る (カレントは変えない)
+void TVPGLSetShareGroup(unsigned int group);    // コンテキストの実装がカレントを変えたときに呼ぶ
+
 // gles初期化用
 void InitGLES();

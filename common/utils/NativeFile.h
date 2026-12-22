@@ -24,7 +24,12 @@ public:
 
 	bool Open( const tjs_char* filename, const tjs_char* mode ) {
 		Close();
-#ifdef __WINVER__
+#if defined(__WINVER__) || defined(_WIN32)
+		// Windows の narrow fopen はパスを ANSI コードページとして解釈するため、
+		// UTF-8 に変換して渡す下の経路だと非 ASCII を含むパス (日本語の
+		// ユーザ名や OneDrive のフォルダ名等) で必ず失敗する。
+		// その影響で krkr.console.log が無言で書かれなくなるので、
+		// SDL3 ビルドでも Windows なら wide 版を使う。
 		fp_ = _wfopen((const wchar_t*)filename, (const wchar_t*)mode);
 		return fp_ != NULL;
 #else

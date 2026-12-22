@@ -6,6 +6,11 @@
 // dialog intercept を経由)。seam 実装は sdl3/environ/AgentInput.cpp (SendMouseMessage/
 // SendMessage) と win32/environ/AgentInput.cpp (OnMouse*/OnKey*)。ダイアログ制御・
 // text・captureScreen は元から横断 (ElementsDialogManager / ScreenCapture は common)。
+// Elements なし (KRKRZ_USE_ELEMENTS=OFF) でも Agent は登録され、 入力注入・
+// ignoreRealMouse・text・imeStatus・captureScreen・lastCapture は使える。
+// ElementsDialogManager を呼ぶダイアログ制御 / 読み上げ系 (dialogs / dialogTree /
+// dialogClick / dialogFocus / closeDialog / closeAllDialogs / a11y*) は
+// #ifdef KRKRZ_HAS_ELEMENTS で囲み、 Elements なしでは Agent のメンバーに出さない。
 //---------------------------------------------------------------------------
 #include "tjsCommHead.h"
 #include "AgentControlIntf.h"
@@ -227,7 +232,6 @@ tTJSNC_Agent::tTJSNC_Agent() : inherited(TJS_W("Agent"))
 	}
 	TJS_END_NATIVE_METHOD_DECL(/*func. name*/text)
 
-	//=== Elements ダイアログ制御 ==============================================
 	//---------------------------------------------------------------------------
 	// imeStatus()  — ウィンドウごとの IME 関連状態 (WINVER のみ。 他は空配列)。
 	//   「入力欄にキャレットは出ているのに日本語が打てない」の切り分け用。
@@ -333,6 +337,7 @@ tTJSNC_Agent::tTJSNC_Agent() : inherited(TJS_W("Agent"))
 	TJS_END_NATIVE_METHOD_DECL(/*func. name*/imeStatus)
 
 #ifdef KRKRZ_HAS_ELEMENTS
+	//=== Elements ダイアログ制御 (Elements ありのビルドのみ) ====================
 	//---------------------------------------------------------------------------
 	// dialogs()  — アクティブダイアログ記述の配列を返す。
 	//   各要素 = %[ index, modal, active, screen, focused, x, y, w, h ]

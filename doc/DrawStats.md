@@ -5,7 +5,7 @@
 画面オーバレイで観察するための計測機能。
 
 主な用途は **「メイン CPU だけ詰まって他コアが空いている」現象の原因特定**。
-Switch 等の組み込み環境で典型的に発生するこの状況は、原因として:
+家庭用機などの環境で典型的に発生するこの状況は、原因として:
 
 - そもそも threading 経路に乗っていない描画処理が支配的
 - `GetAdaptiveThreadNum` の閾値で 1 thread に落ちている率が高い
@@ -14,7 +14,6 @@ Switch 等の組み込み環境で典型的に発生するこの状況は、原�
 の 3 系統が考えられるが、外から見ているだけでは区別できない。本機能で
 1 秒換算の数値を見ることで、どのパターンに該当するかが切り分けられる。
 
-設計と背景は `memory/handoff_graphics_mt_redesign.md` (内部 handoff) を参照。
 本ドキュメントは使い方と出力の読み方を扱う。
 
 > 「合成結果を GPU へ送る」側 (画面転送) のコストは別軸。そちらは
@@ -49,9 +48,9 @@ OFF 時は計測マクロが空展開されるので atomic 操作が一切生�
 cmake --preset x64-windows -DKRKRZ_THREAD_PIXEL_SCALE=500
 ```
 
-- **デフォルト 100** (Switch 実機 500/200/100 比較で決定、2026-05-08)
-- 500 (旧仕様) では Switch で 1T 99% / Main 過多 / Wkr 不活用
-- 200/100 で NT 比率が増え、Main が下がり、FPS 改善 (Switch で +30%)
+- **デフォルト 100** (家庭用機の実機 500/200/100 比較で決定、2026-05-08)
+- 500 (旧仕様) では家庭用機で 1T 99% / Main 過多 / Wkr 不活用
+- 200/100 で NT 比率が増え、Main が下がり、FPS 改善 (家庭用機で +30%)
 - 100 から下は頭打ち (画像サイズ分布の二極化で改善余地が消える)
 - PC では SCALE=100 でも 1T が増える方向だが、CPU 性能に余裕があるので影響軽微
 
@@ -89,7 +88,7 @@ memoverlay 全般の使い方は `doc/MemoryGuide.md` を参照。
 `SDLOGLDrawDevice` / `OGLDrawDevice`。WINVER 既定の `BasicDrawDevice` (D3D11)
 には描画フックが無いため表示できないが、**WINVER でも drawDevice を OGL 系へ
 切り替えれば表示される** (GLES 直接描画版 `MemoryOverlayGL.{h,cpp}`)。
-Switch ビルドでは memoverlay が表示される。
+家庭用機のビルドでは memoverlay が表示される。
 
 ### 2.1 log への書き出し (`System.setDrawStatsLog`)
 
@@ -127,7 +126,7 @@ DrawSites: LayerBitmapIntf.cpp:242=78/76 LayerBitmapIntf.cpp:347=28/26 ResampleI
 - `KRKRZ_DRAW_STATS=ON` でビルドしてあること (OFF ビルドでは API 自体は
   存在するが、数値が常に 0 なので何も書き出さない)
 - memoverlay が ON であること (polling が memoverlay 側 tick に乗っている
-  ため)。WINVER build では memoverlay 自体が描画されないので log も出ない
+  ため)。WINVER 既定の BasicDrawDevice では memoverlay 自体が描画されないので log も出ない
 
 500ms 単位なので 1 秒に 2 行、長時間取ると行数が増える点は留意。
 
@@ -191,7 +190,7 @@ DrawDevice 実装ごとに集計位置が異なる:
 
 α フェード等で画面全体 dirty のとき、SDL_Renderer 経路では `TexUp + Ren` が
 main CPU を 200-400 ms/s 消費する想定。OGL 経路は `GL_MAP_INVALIDATE_BUFFER_BIT`
-による PBO orphan で TexUp 自体が大幅に減る (Switch 実機で 6-10 倍減を実証)。
+による PBO orphan で TexUp 自体が大幅に減る (家庭用機の実機で 6-10 倍減を実証)。
 **`Copy` が大きい (例 480 MB/s+) 場合は memcpy 帯域支配**で、中間バッファを廃して
 直接 GPU staging に書く方向で短縮できる可能性あり。
 
@@ -214,7 +213,7 @@ DrawThreadPool 外 + テクスチャ転送外で消費される main CPU の正�
 GL コマンドベースの section に対応 (`Clr` = `glClear`、`Tex` = shader draw 一式、
 `Ovl` = `TVPRenderMemoryOverlayGL`、`Pres` = `SwapBuffers`)。
 
-Switch 等の vsync 同期環境では `Pres` が大きくなる可能性が高い (60fps なら
+家庭用機などの vsync 同期環境では `Pres` が大きくなる可能性が高い (60fps なら
 最大 16.7ms/frame = 1000ms/s)。`Tex` が大きい場合は GPU 側の texture upload
 完了待ちが含まれる可能性 (per-rect SDL_UpdateTexture が driver async でキュー
 された分が、描画コマンド発行時点で同期される)。
@@ -359,7 +358,7 @@ Wkr: 1.2 Main:18.5 Spin: 0.3 ms/s
 
 **結論**: `GetAdaptiveThreadNum` の閾値 (`factor*SCALE`) が
 高すぎるか、callsite の factor 値が実機 CPU と合っていない可能性。
-Switch のように単コア性能が PC より低い環境では、より小さい画像でも
+家庭用機のように単コア性能が PC より低い環境では、より小さい画像でも
 threading 化したほうが得かもしれない。
 
 改善方向の第一歩: **`-DKRKRZ_THREAD_PIXEL_SCALE=200` 等で閾値全体を下げて再計測**
@@ -375,7 +374,6 @@ Wkr: 8.5 Main:12.3 Spin:25.7 ms/s
 
 - `NT:` 高い (multi-thread に行ってる)
 - `Spin` が `Wkr` より大きい → メインが worker 待ちで詰まってる時間が長い
-- メインの spin は busy-loop なのでメイン CPU 100% 占有
 
 **結論**: thread dispatch / sync overhead が支配的。`WaitForTask` は
 既に cv.wait 化されている (busy-spin は撤去済み) ので、Spin が大きい
@@ -416,7 +414,7 @@ Wkr:18.5 Main:12.3 Spin: 1.2 ms/s
 | `wait_spin_ns` | `WaitForTask()` 入口〜出口の差分 |
 
 すべて `std::memory_order_relaxed` の atomic operation。ホットパスに
-1 nanosecond 級のオーバーヘッドが入るが、Switch 環境でも実害なし。
+1 nanosecond 級のオーバーヘッドが入るが、家庭用機でも実害なし。
 
 ### 6.2 Snapshot API
 
@@ -475,8 +473,8 @@ callsite は順序保証なし (hash 順)。呼び出し側で前回 snapshot �
   自体の負荷、TJS スクリプト実行などは含まれない。これらは別の手段
   (FPS, RSS, OS のプロファイラ) で観測する。
 
-- **Switch 上での steady_clock 精度**
-  `std::chrono::steady_clock` の tick 単位は実装依存。Switch SDK の
+- **家庭用機での steady_clock 精度**
+  `std::chrono::steady_clock` の tick 単位は実装依存。機種の SDK の
   実装が ns 精度で動いていることは前提だが、未確認。tick 値が大きく
   ずれる場合は `Wkr/Main/Spin` も比例してずれる (相対値としては正しい)。
 
@@ -494,5 +492,4 @@ callsite は順序保証なし (hash 順)。呼び出し側で前回 snapshot �
 
 - `doc/MemoryGuide.md` — メモリ系の観測機能の使い方 (memoverlay 含む)
 - `doc/MemoryDesign.md` — メモリアロケータ容量ネゴと内部実装
-- `memory/handoff_graphics_mt_redesign.md` — 描画 MT 再設計 handoff
   (内部メモリ。MT2-MT5 の改善案、判断基準、撤退ライン)

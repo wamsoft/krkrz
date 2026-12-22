@@ -187,7 +187,7 @@ class tTVPTimerThread : public tTVPThread
 - post: `EventQueue.PostEvent(NativeEvent(MSG))` ↔ `Application->SendAppEvent(MSG, 0, 0)`
 
 WINVER 専用クライアント (`tTVPVSyncTimingThread` / `tTJSNI_VideoOverlay` /
-`tTVPWaveSoundBufferThread` / `tTVPContinuousHandlerCallLimitThread`) は
+`tTVPContinuousHandlerCallLimitThread`) は
 `win32/` 配下のみでコンパイルされるため一切触らない。
 
 ### WINVER のアイドル待ちと wake のラッチ (2026-10-01)

@@ -440,6 +440,14 @@ void tTJSNI_QueueSoundBuffer::StartPlay()
 
 		if (Stream) delete Stream, Stream = nullptr;
 
+		// 前回の再生で回収されずに残ったバッファを捨てる。
+		// 再生終了時は最後のバッファの完了通知を取り出す前に Stream が破棄されるため、
+		// そのバッファが Samples に残る。残したまま下で Buffer[0..] を積み直すと
+		// 同じバッファが二重に入り、先頭 (= 再生位置の計算に使うバッファ) が
+		// 実際に鳴っているバッファの 1 つ先を指す。その結果 position が
+		// バッファ 1 つ分 (既定 0.5 秒) 先の値と正しい値を交互に返していた。
+		Samples.clear();
+
 		for( tjs_uint i = 0; i < BufferCount; i++ ) {
 			if( Buffer[i] == nullptr ) {
 				Buffer[i] = new tTVPSoundSamplesBuffer( this, i );

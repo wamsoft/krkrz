@@ -41,7 +41,7 @@ struct tTVPGameA11yNode
 //! @brief overlay 描画パイプラインの区間計測 (TJS: ElementsDialog.renderStats)。
 //!        すべて累積値 (renderStatsReset() で 0 クリア)。 時間は microsecond。
 //!        呼出側は 2 回読んで差分を取り、 経過実時間に対する割合や
-//!        1 フレームあたりの平均を計算する (負荷比較・NX 実測用)。
+//!        1 フレームあたりの平均を計算する (負荷比較・家庭用機実測用)。
 struct tTVPElementsRenderStats
 {
 	tjs_uint64 frames = 0;          //!< PaintOverlay 呼出回数 (提示フレーム数)
@@ -285,7 +285,7 @@ public:
 	ttstr GetLanguage() const;
 
 	//! @brief 内蔵仮想キーボードの動作モード。 テキスト欄に focus が入ったとき、
-	//!        OS のソフトキーボード (NX swkbd / PS5 IME) の代わりに Elements
+	//!        OS のソフトキーボード (家庭用機の文字入力の画面など) の代わりに Elements
 	//!        自身の英数キーボードを出すかどうか。
 	//!        - "auto"   … 既定。 物理キーボードが無いときだけ出す
 	//!        - "always" … 物理キーボードがあっても常に出す (テスト用)
@@ -415,6 +415,10 @@ public:
 	//!        が、 初回画面表示より前の明示設定を上書きしないようにするための
 	//!        フラグ (setter 側から呼ぶ)。
 	void NoteFocusRingUserSet() { FocusRingUserSet = true; }
+	// ElementsDialog.focusRing の読み出し。初期化 (EnsureRuntimeInitialized) が
+	// 既定の OFF を入れる前でも、スクリプトが設定していなければ OFF を返す
+	// (elements のテーマの既定は ON なので、そのまま読むと初期化の前後で値が変わる)
+	bool FocusRingReported() const;
 
 	//! @brief handler (TJS native インスタンス等) の破棄時に呼び、 該当 handler を
 	//!        参照する全インスタンスから参照を切って teardown を予約する。
@@ -573,6 +577,8 @@ private:
 
 	// ElementsDialog.focusRing の明示設定済みフラグ (NoteFocusRingUserSet 参照)
 	bool FocusRingUserSet = false;
+	// 既定の OFF をテーマへ入れ終えたか (EnsureRuntimeInitialized)
+	bool FocusRingDefaultApplied = false;
 };
 
 //! @brief 登録済み DrawDevice のいずれかでテストダイアログを表示する補助関数。

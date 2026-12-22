@@ -26,7 +26,7 @@ python licenses/gen_licenses_c.py
 ```
 
 収録内容は `licenses/manifest.json` 参照 (エンジン依存ライブラリ+同梱フォント
-一式、37 件 / うち 2 件は構成依存 / 元テキスト約 101KB → 圧縮約 44KB)。収録元の由来:
+一式、41 件 / うち 9 件は構成依存 / 元テキスト約 101KB → 圧縮約 44KB)。収録元の由来:
 
 - vcpkg 依存 → `vcpkg_installed/*/share/<port>/copyright`
 - FetchContent 依存 → `build/*/_deps/<name>-src/LICENSE|COPYING`
@@ -115,17 +115,19 @@ python src/core/licenses/gen_licenses_c.py --mode table \
 
 | マクロ | 定義条件 | 対象エントリ |
 |---|---|---|
-| `TVP_LICENSE_WITH_LOTTIE` | `TVG_LOADER_LOTTIE` が ON (`src/core/CMakeLists.txt` の Elements 節 / layerExVector は `target_compile_definitions`) | JerryScript, RapidJSON |
+| `TVP_LICENSE_WITH_THORVG` | `KRKRZ_ELEMENTS_THORVG` が ON | ThorVG |
+| `TVP_LICENSE_WITH_POCKETJS` | 設定画面 (`KRKRZ_USERCONF`) を組み込むとき | PocketJS とその部品 |
+| `TVP_LICENSE_WITH_LOTTIE` | `TVG_LOADER_LOTTIE` が ON で ThorVG をリンクするとき (`src/core/CMakeLists.txt` の Elements 節 / layerExVector は `target_compile_definitions`) | JerryScript, RapidJSON |
 | `TVP_LICENSE_WITH_D3DCOMPILER` | WIN バリアント (`src/core/CMakeLists.txt` の win32 節)。d3dcompiler へ直接リンクするのはこの構成だけ | D3DCompiler |
-| `TVP_LICENSE_WITH_ANGLE` | **定義箇所なし**。ANGLE の libEGL / libGLESv2 を配布物へ同梱する構成が現れたら、その同梱処理の隣で定義する | ANGLE |
+| `TVP_LICENSE_WITH_ANGLE` | macOS (ANGLE をアプリに同梱する)。同梱処理の隣で定義 | ANGLE |
 
 Lottie ローダは JerryScript (Lottie Expressions の式評価) と RapidJSON を道連れに
 するが、既定構成では OFF なので両者は exe にも layerExVector.dll にも入らない。
 
-D3DCompiler と ANGLE は「同梱しているのに載っていない」ではなく逆で、**どの構成でも
-入らないのに一覧へ出ていた**ため `when` を付けた。SDL バリアントの Windows ビルドは
+D3DCompiler と ANGLE は、入る構成でだけ一覧に出す。SDL バリアントの Windows ビルドは
 SDL3 が `d3dcompiler_47.dll` を必要に応じて動的に読むだけで、DLL 自体は再頒布して
-いないので載せない。ANGLE はエンジンのどのビルドもリンクしておらず、同梱もしていない。
+いないので載せない。ANGLE は macOS だけが同梱する。Windows の `plugin64/` に自分で置いて配る場合は、
+配布物に ANGLE の表記を足すこと。
 
 ## プラグインへの適用手順 (layerExVector が実例)
 
@@ -242,10 +244,24 @@ per-library 部分は本機構の管轄。同時に `tvpwin32.rc` の `IDR_LICEN
 `TJS_TEXT_OUT_CRLF` 準拠) へ正規化する。**Win32 の EDIT コントロールは LF 単独
 では改行しない**ため、about ダイアログではこれが必須。
 
-**`-about` のダイアログ表示自体は WINVER のみ** (`TVPCheckAbout()` →
-`TVPShowVersionForm()`。`System.showVersion()` も WINVER のみ)。文字列は
-全バリアント共通で作れるので残るのは表示手段だけ。SDL 版への用意は
-umbrella の `TODO.md` 「将来課題」に登録済み。
+**表示手段**: 本体の窓に出す (`common/base/AboutScreen.cpp`。描画と窓は `-userconf` と共通で、
+[UserConfig.md](UserConfig.md) の «画面»)。ライセンスと環境情報を切り替えて読み、環境情報はボタンでコピーできる。
+
+| | `-about` | `System.showVersion()` |
+|---|---|---|
+| WINVER | 閉じたら終了 (`TVPCheckAbout()` → `TVPShowVersionForm()`) | 閉じるまで戻らない |
+| SDL ほか | 閉じたら終了 (`TVPCheckAboutPage()`) | すぐ戻り、ゲームと並行して動く (`TVPShowAboutPage()`) |
+
+SDL 版でゲームと並行して動く窓は、イベントを `SDL3Application::AppEvent` の先頭で、描き直しを各メインループの
+`AppIterate` の直後で受け取る (`sdl3/base/PocketScreenWindow.h`)。パッドはゲームのものなので使わない。
+gamescope (`GAMESCOPE_WAYLAND_DISPLAY`) では窓を 2 つ出せないので、`System.showVersion()` はログを出すだけにする。
+
+窓を出せないときの簡易版:
+
+- WINVER: Win32 のダイアログ (`VersionFormUnit.cpp`)
+- SDL ほか: `-about` は `TVPGetAboutString()` を標準エラー出力へ、`System.showVersion()` はログへ
+
+画面の無いビルド (`KRKRZ_USERCONF=OFF` か `external/kzpocket` なし) もこれになる。
 
 ## 配布物への同梱 (make install)
 

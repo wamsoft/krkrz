@@ -158,7 +158,13 @@ System.getTickCount()
 エージェント / 自動テストから krkrz を「外から」操作するための機構 (SDL3 /
 WINVER 両対応)。 入力イベント注入・画面キャプチャ・Elements ダイアログ制御を、
 REPL (対話) または `-replfile` ファイルチャネル (非対話) のどちらからでも使える。
-`KRKRZ_USE_ELEMENTS` + `KRKRZ_USE_REPL` が有効なときに `Agent` クラスが登録される。
+`KRKRZ_USE_REPL` が有効なときに `Agent` クラスが登録される。 Elements なし
+(`KRKRZ_USE_ELEMENTS=OFF`) のビルドでも登録され、 入力注入・`ignoreRealMouse`・
+`text`・`imeStatus`・`captureScreen`・`lastCapture` が使える。 ElementsDialogManager を
+呼ぶダイアログ制御 / 読み上げ系 (`dialogs` / `dialogTree` / `dialogClick` /
+`dialogFocus` / `closeDialog` / `closeAllDialogs` / `a11y*`) は Elements ありのビルドだけ
+(`#ifdef KRKRZ_HAS_ELEMENTS`)。 REPL の `.dlg` / `.dlgclose` / `.a11y*` / `.say` も同様で、
+Elements なしでは «not available» を返す。
 
 ### `Agent` TJS クラス
 
@@ -290,7 +296,7 @@ GUI (コンソール無し) 起動で `-replweb` 指定時のみ、 loopback バ
 
 ### ブラウザ UI (タブ構成)
 
-`GET /` が返す埋め込みページは **Console / Watch のタブ構成**
+`GET /` が返す埋め込みページは **Console / Watch / Pad のタブ構成**
 (`common/utils/replweb_ui.inc`。 肥大するので `ReplWebServer.cpp` から分離して
 `#include` している。 ビルド構成は変更なし)。
 
@@ -542,6 +548,10 @@ WebServer.registerPanel("mytool", "案件ツール", "/tool/tool.html");
 | `WebServer.active` | サーバ稼働中か |
 | `WebServer.url` | 待受 URL (未稼働なら空文字列) |
 
+ソケットを使う前に明示の初期化が要る機種では、ホスト側が `tTVPApplication::EnsureSocketReady()` を
+上書きする。サーバの起動 (`-replweb` / `start` / `startAt`) の直前にメインスレッドで呼ばれ、false を返すと
+サーバは起動しない (`start` の戻り値も偽)。
+
 ハンドラ呼び出し規約:
 
 ```tjs
@@ -572,7 +582,7 @@ if (typeof global.WebServer != "undefined") {
 ストレージ読込はどちらも `ReplMainQueue::SubmitTask` でメインスレッドに運んで
 実行される (タスクは 1 フレームあたり予算付きで複数件 drain)。 TJS クロージャは
 メインスレッド専用 map に隔離され、 HTTP スレッドは prefix 文字列しか触らない。
-利用例: krkr_threepp プラグインのブラウザ編集 UI (`/ui/` + `/app/` +
+利用例: krkrthreepp プラグインのブラウザ編集 UI (`/ui/` + `/app/` +
 `/api/three/`)。
 
 `WebServer.openBrowser` のブラウザ起動は、 「URL を開く」処理 (`TVPShellExecute`

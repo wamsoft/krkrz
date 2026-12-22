@@ -121,7 +121,8 @@ static bool GlyphwareLooksLikePath(const std::string& s) {
 	return endsWithNoCase(".ttf") || endsWithNoCase(".otf") || endsWithNoCase(".ttc");
 }
 
-std::string TVPGlyphwareResolveFontKey(const std::string& tokenU8) {
+std::string TVPGlyphwareResolveFontKey(const std::string& tokenU8, int* faceIndex) {
+	if (faceIndex) *faceIndex = 0;
 	tjs_string name;
 	bool haveName = TVPUtf8ToUtf16(name, tokenU8);
 
@@ -132,10 +133,14 @@ std::string TVPGlyphwareResolveFontKey(const std::string& tokenU8) {
 		// ここで確実にロードする (ロード済みなら即 return)。
 		TVPFontSystem->EnsureFontMetadataLoaded();
 		tjs_string storage;
-		if (TVPFontSystem->GetLazyFontStorage(name, storage)) {
+		tjs_int index = 0;
+		if (TVPFontSystem->GetLazyFontStorage(name, storage, &index)) {
 			std::string out;
 			TVPUtf16ToUtf8(out, storage);
-			if (!out.empty()) return out;
+			if (!out.empty()) {
+				if (faceIndex) *faceIndex = index;
+				return out;
+			}
 		}
 	}
 
@@ -185,22 +190,24 @@ bool GlyphwareIsGDIKey(const std::string& keyU8) {
 	return keyU8.size() > prefix.size() && keyU8.compare(0, prefix.size(), prefix) == 0;
 }
 
-// キー→レジストリ entry id のキャッシュ (registry 自体はキー重複を排除しない
-// ので、ここが唯一の登録口として重複を防ぐ)
-std::unordered_map<std::string, int>& GlyphwareEntryCache() {
-	static std::unordered_map<std::string, int> cache;
+// (キー, 書体番号)→レジストリ entry id のキャッシュ (registry 自体はキー重複を
+// 排除しないので、ここが唯一の登録口として重複を防ぐ)。.ttc は 1 つのキーに
+// 複数の書体が入るので番号も鍵に含める。GDI キーは名前ごとに書体が 1 つなので 0 固定
+std::map<std::pair<std::string, int>, int>& GlyphwareEntryCache() {
+	static std::map<std::pair<std::string, int>, int> cache;
 	return cache;
 }
 
 } // namespace
 
-// Reuse one registry entry per font key (avoid growing the registry per draw).
+// Reuse one registry entry per (font key, face index) pair (avoid growing the
+// registry per draw).
 // A GDI key resolves its TTC face index up front so the right face is opened.
-int TVPGlyphwareEntryForKey(const std::string& keyU8) {
+int TVPGlyphwareEntryForKey(const std::string& keyU8, int faceIndex) {
 	auto& cache = GlyphwareEntryCache();
-	auto it = cache.find(keyU8);
+	auto cacheKey = std::make_pair(keyU8, faceIndex);
+	auto it = cache.find(cacheKey);
 	if (it != cache.end()) return it->second;
-	int faceIndex = 0;
 #ifdef __WINVER__
 	if (GlyphwareIsGDIKey(keyU8)) {
 		tjs_string name;
@@ -210,19 +217,19 @@ int TVPGlyphwareEntryForKey(const std::string& keyU8) {
 	}
 #endif
 	int id = TVPGetGlyphwareRegistry().registerKey(keyU8, faceIndex);
-	cache.emplace(keyU8, id);
+	cache.emplace(std::move(cacheKey), id);
 	return id;
 }
 
-// fonts.json 宣言エントリ (declared descriptor 込み) を登録する。同一キーが
+// fonts.json 宣言エントリ (declared descriptor 込み) を登録する。同一 (キー, 書体番号) が
 // 登録済みならその id を返す (宣言メタは初回登録時のみ反映)。
 int TVPGlyphwareAddDeclaredEntry(glyphware::FontEntry entry) {
 	auto& cache = GlyphwareEntryCache();
-	auto it = cache.find(entry.key);
+	auto cacheKey = std::make_pair(entry.key, entry.faceIndex);
+	auto it = cache.find(cacheKey);
 	if (it != cache.end()) return it->second;
-	std::string key = entry.key;
 	int id = TVPGetGlyphwareRegistry().add(std::move(entry));
-	cache.emplace(std::move(key), id);
+	cache.emplace(std::move(cacheKey), id);
 	return id;
 }
 
@@ -482,8 +489,9 @@ std::shared_ptr<glyphware::Face> TVPGlyphwareFaceForToken(const std::string& tok
 	}
 	if (base.empty()) return nullptr;
 
-	auto f = TVPGetGlyphwareRegistry().face(
-		TVPGlyphwareEntryForKey(TVPGlyphwareResolveFontKey(base)));
+	int faceIndex = 0;
+	std::string key = TVPGlyphwareResolveFontKey(base, &faceIndex);
+	auto f = TVPGetGlyphwareRegistry().face(TVPGlyphwareEntryForKey(key, faceIndex));
 	if (!f) return nullptr;
 
 	// 適用順 (後で適用したものが同名軸で勝つ):

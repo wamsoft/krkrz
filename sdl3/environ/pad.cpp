@@ -131,12 +131,21 @@ static void EnsurePadButtonMappingOption()
 	}
 }
 
-// 解決結果を 1 回だけログに出す (実機でどう解決されたかの確認用)。
+// 解決結果をパッドごとに 1 回だけログに出す (実機でどう解決されたかの確認用)。
+// 出したパッドは接続 ID で覚える (直前の 1 台だけ覚えると、2 台から交互に入力が
+// 来たときに毎フレーム出てしまう)。ID は接続ごとに振り直されるので、挿し直した
+// パッドはもう一度出る。覚えきれない台数になったらそれ以上は出さない。
 static void LogFaceButtonsOnce(SDL_Gamepad *gp, const SDL_GamepadButton out[4], bool resolved)
 {
-	static SDL_Gamepad *logged = nullptr;
-	if (!gp || logged == gp) return;
-	logged = gp;
+	if (!gp) return;
+	static SDL_JoystickID logged[16];
+	static int loggedCount = 0;
+	const SDL_JoystickID id = SDL_GetGamepadID(gp);
+	for (int i = 0; i < loggedCount; i++) {
+		if (logged[i] == id) return;
+	}
+	if (loggedCount >= int(sizeof(logged) / sizeof(logged[0]))) return;
+	logged[loggedCount++] = id;
 
 	static const char *kPos[] = { "SOUTH", "EAST", "WEST", "NORTH" };
 	auto posname = [](SDL_GamepadButton b) -> const char * {

@@ -378,6 +378,12 @@ void tTJSNI_Texture::LoadTexture( const class tTVPBaseBitmap* bitmap, tTVPTextur
 	}
 }
 //----------------------------------------------------------------------
+void tTJSNI_Texture::LoadFromBitmap( const class tTVPBaseBitmap* bitmap ) {
+	SrcWidth = bitmap->GetWidth();
+	SrcHeight = bitmap->GetHeight();
+	LoadTexture( bitmap, tTVPTextureColorFormat::RGBA );
+}
+//----------------------------------------------------------------------
 /**
  * 色は RGBA のみで、赤青入れ替えも行わないケースのみ実装する
  */

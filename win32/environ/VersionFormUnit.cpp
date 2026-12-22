@@ -21,6 +21,7 @@
 #include "VersionFormUnit.h"
 #include "DebugIntf.h"
 #include "ClipboardIntf.h"
+#include "AboutPage.h"
 
 //---------------------------------------------------------------------------
 // TVPCopyImportantLogToClipboard
@@ -65,6 +66,7 @@ void TVPShowVersionForm()
 	// get Direct3D driver information
 	TVPEnsureDirect3DObject();
 	TVPDumpDirect3DDriverInformation();
+	if( TVPShowAboutScreen() ) return;
 	::DialogBox( NULL, MAKEINTRESOURCE(IDD_VERSION_DIALOG), NULL, (DLGPROC)DlgProc );
 }
 //---------------------------------------------------------------------------

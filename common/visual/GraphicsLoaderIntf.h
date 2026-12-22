@@ -246,6 +246,36 @@ extern tjs_uint64 TVPGraphicCacheSystemLimit;
 TJS_EXP_FUNC_DEF(void, TVPClearGraphicCache, ());
 	// clear graphic cache (両層 transient とは異なり pinned 含めて全消し)
 
+/*[*/
+//---------------------------------------------------------------------------
+// ベクタ画像 (SVG など) を画素にする口
+//---------------------------------------------------------------------------
+// 本体は SVG を描く部品を持たない。SVG を描けるプラグインがここに描き手を登録すると、
+// 本体で画像を使う所 (Elements の画像・パッドのアイコン) が SVG を使えるようになる。
+//   data / size : ファイルの中身。ext : 拡張子 (小文字、"." 無し。例 "svg")
+//   scale       : 本来の大きさに掛ける倍率 (> 0)
+//   alloc(ctx, w, h) : 結果の置き場を得る (w * h 個の前乗算 ARGB8888、行の詰め無し)。
+//                      w, h は本来の大きさ × scale を切り上げた値。1 回だけ呼ぶ。null なら諦める
+//   naturalw / naturalh : 本来の大きさ (px) を返す
+// 戻り値: 描けたら true。知らない形式・壊れたデータなら false (alloc を呼ぶ前に返してよい)
+// どの関数もメインスレッドから呼ばれる。
+// 古い tp_stub にはこの口が無いので、プラグインは #ifdef TVP_HAS_VECTOR_IMAGE_API でガードする
+#define TVP_HAS_VECTOR_IMAGE_API 1
+typedef tjs_uint32 * (*tTVPVectorImageAlloc)(void *ctx, tjs_int w, tjs_int h);
+typedef bool (*tTVPVectorImageRasterizer)(const tjs_uint8 *data, tjs_uint size,
+	const tjs_char *ext, tjs_real scale, tTVPVectorImageAlloc alloc, void *ctx,
+	tjs_real *naturalw, tjs_real *naturalh);
+/*]*/
+TJS_EXP_FUNC_DEF(void, TVPRegisterVectorImageRasterizer, (tTVPVectorImageRasterizer func));
+	// 描き手を登録する (後から登録したものを先に試す)。プラグインは V2Link で登録し、
+	// V2Unlink で必ず TVPUnregisterVectorImageRasterizer を呼ぶこと
+TJS_EXP_FUNC_DEF(void, TVPUnregisterVectorImageRasterizer, (tTVPVectorImageRasterizer func));
+extern bool TVPHasVectorImageRasterizer();
+	// 描き手が 1 つでも登録されているか
+extern bool TVPRasterizeVectorImage(const tjs_uint8 *data, tjs_uint size, const tjs_char *ext,
+	tjs_real scale, tTVPVectorImageAlloc alloc, void *ctx, tjs_real *naturalw, tjs_real *naturalh);
+	// 登録済みの描き手で描く (新しい順に試し、どれも描けなければ false)
+
 extern void TVPClearGraphicCacheEntry(const ttstr& nname);
 	// path 単位 evict。同一 Name で (keyidx, mode, dw, dh) が異なる複数
 	// エントリは全て削除する。nname は事前に正規化済みであること。
@@ -308,9 +338,10 @@ extern void TVPLoadGraphic(tTVPBaseBitmap *dest, const ttstr &name, tjs_int keyi
 	#define BI_BITFIELDS	3
 #endif
 
-#ifdef _WIN32
+// BMP のヘッダはファイル上の並びそのもの (14 / 40 バイト) なので、どのコンパイラでも詰める。
+// Windows 以外で詰めないと BITMAPFILEHEADER が 16 バイトになり、保存した BMP の bfOffBits が 56 になって
+// 読み手が画素を 2 バイトずれた位置から読む (色が回転して見える)。
 #pragma pack(push, 1)
-#endif
 struct TVP_WIN_BITMAPFILEHEADER
 {
 	tjs_uint16	bfType;
@@ -333,9 +364,9 @@ struct TVP_WIN_BITMAPINFOHEADER
 	tjs_uint32	biClrUsed;
 	tjs_uint32	biClrImportant;
 };
-#ifdef _WIN32
 #pragma pack(pop)
-#endif
+static_assert(sizeof(TVP_WIN_BITMAPFILEHEADER) == 14, "BITMAPFILEHEADER must be 14 bytes");
+static_assert(sizeof(TVP_WIN_BITMAPINFOHEADER) == 40, "BITMAPINFOHEADER must be 40 bytes");
 
 enum tTVPBMPAlphaType
 {
@@ -484,3 +515,4 @@ extern bool TVPGetSaveOption( const ttstr & type, iTJSDispatch2** dic );
 
 
 #endif
+

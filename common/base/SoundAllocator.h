@@ -36,6 +36,6 @@ void TVPInitializeSoundAllocator();
 class iTVPMemoryAllocator;
 iTVPMemoryAllocator *TVPGetSoundAllocator();
 
-// SoundAllocator のプールサイズ取得 (CLI -soundpoolsize 優先、既定 128MB、
+// SoundAllocator のプールサイズ取得 (CLI -soundpoolsize 優先、既定 16MB、
 // none/off/0 で pool 無効化)。カスタム allocator 実装時に参照可能。
 size_t TVPGetSoundAllocatorPoolSize();

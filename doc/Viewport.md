@@ -103,7 +103,7 @@ win.setViewportWallpaper("bg_pattern.png", "cover");
 - 配置計算: `common/visual/ViewportConfig.h` の `TVPCalcViewportDestRect()` (純粋関数)。
   `TTVPWindowForm::CalcDestRect()` (generic/environ/WindowForm.cpp) がこれを使う。
 - 設定の保持: `TTVPWindowForm` (配置 spec + 背景色 + 壁紙オブジェクトの `tTJSVariant`)。
-- 余白描画: `iTVPDrawDevice::SetViewportBackgroundColor/SetViewportWallpaper`
+- 余白描画: `iTVPViewportBackgroundHost` (`ViewportBackground.h`)。対応する描画デバイスだけが公開する
   (既定 no-op、`tTVPDrawDevice` が保持)。各 DrawDevice の `Show()` が
   クリア色 + 壁紙を「ゲーム描画より前」に描く。GL 系は
   `common/visual/opengl/OGLViewportBackground.h` の共用ヘルパ。

@@ -285,6 +285,17 @@ void TJS_INTF_METHOD tTVPOGLDrawDevice::Show()
 	// Layer 合成完了直後・Swap 直前に Elements ダイアログをオーバーレイ
 	PresentDialogOverlay();
 
+	// 静止画のスクリーンカバーを撮る描画 (CaptureScreenCoverSnapshot) はここまで。
+	// 覆いもデバッグ用の表示も描かず、Swap もしない
+	if (SnapshotPass) {
+		SnapshotOK = ScreenCoverGL.CaptureSnapshot(SurfaceWidth, SurfaceHeight);
+		return;
+	}
+
+	// スクリーンカバー (Window.screenCover)。Elements の overlay より手前、
+	// デバッグ用の表示より奥 (common/visual/ScreenCover.h)
+	ScreenCoverGL.Render(Window, SurfaceWidth, SurfaceHeight);
+
 	// memoverlay 描画 (OFF 時は即 return、SDL_Renderer 不要)。SDLOGLDrawDevice
 	// と共通の OGL 直接版 (common/visual/opengl/MemoryOverlayGL.h)。
 	TVPRenderMemoryOverlayGL();
@@ -311,6 +322,22 @@ void TJS_INTF_METHOD tTVPOGLDrawDevice::Show()
 	GLContext->Swap();
 }
 
+//---------------------------------------------------------------------------
+// 静止画のスクリーンカバー: Show() を「覆いの手前まで」描かせ、フレームバッファを写す
+bool tTVPOGLDrawDevice::CaptureScreenCoverSnapshot()
+{
+	if (!GLContext) return false;
+	SnapshotPass = true;
+	SnapshotOK = false;
+	try {
+		Show();
+	} catch (...) {
+		SnapshotPass = false;
+		throw;
+	}
+	SnapshotPass = false;
+	return SnapshotOK;
+}
 //---------------------------------------------------------------------------
 void tTVPOGLDrawDevice::DestroyTexture() 
 {
@@ -375,7 +402,7 @@ tTVPOGLDrawDevice::UpdateTexture(int x, int y, int w, int h, std::function<void(
 //---------------------------------------------------------------------------
 //---------------------------------------------------------------------------
 // DestRect はウィンドウの inner サイズ (論理サーフェス) 座標で来るが、 GL 側は
-// 実フレームバッファ基準で描く。 食い違う環境 (PS5 等) では実サイズへ換算する。
+// 実フレームバッファ基準で描く。 食い違う環境 (一部の家庭用機等) では実サイズへ換算する。
 //---------------------------------------------------------------------------
 // Canvas を描いた FBO (論理サーフェスの大きさ) を、 実フレームバッファへ縦横同率・
 // 中央寄せで拡大して貼る (余白はビューポート背景色)。
@@ -511,6 +538,7 @@ void tTVPOGLDrawDevice::DoneContext()
 	tTVPElementsDialogManager::Instance().UnregisterDialogHost(this);
 	DialogRenderer.reset();
 #endif
+	ScreenCoverGL.Release();
 
 	DestroyTexture();
 	DestroyCanvas();

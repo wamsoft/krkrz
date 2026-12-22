@@ -494,6 +494,16 @@ public:
 	bool TransformToPrimaryLayerManager(tjs_int &x, tjs_int &y);
 	bool TransformToPrimaryLayerManager(tjs_real &x, tjs_real &y);
 
+	//! @brief		Elements のオーバーレイがマウス移動を受け取った (= レイヤへは
+	//!				配らない) ときに、 ウィンドウのカーソルだけをその位置のレイヤに
+	//!				合わせる
+	//! @param		x		X位置 (OnMouseMove と同じ Device 座標)
+	//! @param		y		Y位置
+	//! @note		マウス移動がレイヤマネージャへ届かないので、 放っておくと
+	//!				ウィンドウのカーソルは最後にレイヤマネージャが判定したまま
+	//!				(マウスがウィンドウ外へ出た後なら既定 = 矢印) で固まる
+	void UpdateMouseCursorAt(tjs_int x, tjs_int y);
+
 	//! @brief		LayerManager→Device方向の座標の変換を行う
 	//! @param		x		X位置
 	//! @param		y		Y位置
@@ -616,5 +626,12 @@ public:
 
 // デフォルトDrawDevice Class を取得
 extern tTJSNativeClass* TVPGetDefaultDrawDevice();
+
+//! @brief  ダイアログオーバーレイの提示回数 (全 DrawDevice 合計、 単調増加)
+//! @note   PresentDialogOverlay() は各 DrawDevice の Show() 終端 (最終 Present
+//!         の直前) からしか呼ばれないので、 この値が増えているかどうかが
+//!         「実際に画面が出ているか」の確実な信号になる。 0 のままなら一度も
+//!         提示されていない = オーバーレイで何かを出しても見えない。
+tjs_uint64 TVPGetDialogOverlayPresentCount();
 
 #endif

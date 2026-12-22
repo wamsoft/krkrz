@@ -10,7 +10,7 @@
 	Date/time string parser lexical analyzer word cutter.
 
 	This file is always generated from syntax/dp_wordtable.txt by
-	syntax/create_word_map.pl. Modification by hand will be lost.
+	syntax/create_word_map.py. Modification by hand will be lost.
 
 */
 

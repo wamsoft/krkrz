@@ -42,6 +42,7 @@ class ElementsGalleryScene extends DemoScene
     var logLines = [];
     var actionCount = 0;
     var panelShown = false;
+    var prevFocusRing;    // 入る前の ElementsDialog.focusRing (離脱時に戻す)
 
     var SRC_X = 704, SRC_W = 568, SRC_H = 572, LOG_H = 88;
 
@@ -96,7 +97,18 @@ class ElementsGalleryScene extends DemoScene
             stage.drawText(40, 106, I18n.t("elements_gallery.noelem3"), 0x9aa4b8, 255);
             stage.update();
         }
+        // 部品見本なのでフォーカス中の部品に elements の汎用の枠を出す (本体の既定は
+        // OFF = 画面側が自前でフォーカスを描く前提)。アプリ全体の設定なので離脱時に戻す
+        if (hasElements()) {
+            prevFocusRing = global.ElementsDialog.focusRing;
+            global.ElementsDialog.focusRing = true;
+        }
         showGallery();
+    }
+
+    function onExit()
+    {
+        if (prevFocusRing !== void) { global.ElementsDialog.focusRing = prevFocusRing; prevFocusRing = void; }
     }
 
     // --- ギャラリーダイアログ -------------------------------------------

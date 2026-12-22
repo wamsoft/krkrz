@@ -85,10 +85,14 @@ static const iTVPStaticPlugin* TVPFindStaticPlugin(const ttstr& name)
         pos--;
     }
     
+    // 大小文字は区別しない (Windows のファイル名と同じく "savestruct.dll" も saveStruct に当てる)
+    ttstr lowerBase(basename); lowerBase.ToLowerCase();
+    ttstr lowerName(name); lowerName.ToLowerCase();
     for(const auto* plugin : TVPStaticPlugins) {
         if(plugin && plugin->name) {
             ttstr pluginName(plugin->name);
-            if(pluginName == basename || pluginName == name) {
+            pluginName.ToLowerCase();
+            if(pluginName == lowerBase || pluginName == lowerName) {
                 return plugin;
             }
         }
@@ -226,10 +230,12 @@ static ttstr TVPResolvePluginSoName(const ttstr & name)
 {
 	ttstr soname = name;
 	tjs_int len = soname.GetLen();
+	// 拡張子の大小文字は区別しない (Windows と同じく "XXX.DLL" も .dll として扱う)
+	auto lc = [](tjs_char c) { return (c >= TJS_W('A') && c <= TJS_W('Z')) ? (tjs_char)(c - TJS_W('A') + TJS_W('a')) : c; };
 	bool isDll = len >= 4 &&
-		soname[len-1] == TJS_W('l') &&
-		soname[len-2] == TJS_W('l') &&
-		soname[len-3] == TJS_W('d') &&
+		lc(soname[len-1]) == TJS_W('l') &&
+		lc(soname[len-2]) == TJS_W('l') &&
+		lc(soname[len-3]) == TJS_W('d') &&
 		soname[len-4] == TJS_W('.');
 
 	if(isDll) {

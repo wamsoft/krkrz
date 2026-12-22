@@ -28,6 +28,7 @@
 #include <d3d11_4.h>   // ID3D11Multithread (Track V-E: HW 動画のデバイス共有保護)
 #include <dxgi1_2.h>
 #include <d3dcompiler.h>
+#include "ScreenCover.h"
 #include <algorithm>
 #include <string.h>
 #include <stdlib.h>
@@ -95,6 +96,13 @@ tTVPBasicDrawDevice::tTVPBasicDrawDevice()
 	VertexBuffer = NULL;
 	SamplerLinear = NULL;
 	SamplerPoint = NULL;
+	CoverPixelShader = NULL;
+	CoverBlendState = NULL;
+	CoverTexture = NULL;
+	CoverSRV = NULL;
+	CoverSnapTexture = NULL;
+	CoverSnapSRV = NULL;
+	CoverSnapBlendState = NULL;
 
 	Texture = NULL;
 	TextureSRV = NULL;
@@ -151,6 +159,12 @@ void tTVPBasicDrawDevice::DestroySwapChain()
 //---------------------------------------------------------------------------
 void tTVPBasicDrawDevice::DestroyPresentPipeline()
 {
+	TVPSafeRelease(CoverSRV);
+	TVPSafeRelease(CoverTexture);
+	ReleaseCoverSnapshot();
+	TVPSafeRelease(CoverSnapBlendState);
+	TVPSafeRelease(CoverBlendState);
+	TVPSafeRelease(CoverPixelShader);
 	TVPSafeRelease(SamplerPoint);
 	TVPSafeRelease(SamplerLinear);
 	TVPSafeRelease(VertexBuffer);
@@ -568,16 +582,18 @@ void TJS_INTF_METHOD tTVPBasicDrawDevice::Show()
 #ifdef KRKRZ_HAS_ELEMENTS
 	dialogActive = tTVPElementsDialogManager::Instance().IsModalActive(); // = 何か表示中
 #endif
+	// スクリーンカバーが見えている / フェード中も毎フレーム描き直す (フェードを進めるため)
+	bool coverActive = TVPIsScreenCoverActive(Window);
 
 #ifdef KRKRZ_USE_REPL
 	// overlay (動画/ダイアログ) 非稼働時: キャプチャ要求は持続 CPU シャドウ
 	// (TextureBuffer) から充足する。ShouldShow の早期 return より前に処理すれば
 	// アイドルでも消化できる。overlay 稼働時は CPU シャドウに overlay が載らないので、
 	// 描画直後にバックバッファから読み戻す (下)。
-	if( !videoActive && !dialogActive && TVPHasPendingScreenCapture() ) FulfillScreenCapture();
+	if( !videoActive && !dialogActive && !coverActive && TVPHasPendingScreenCapture() ) FulfillScreenCapture();
 #endif
 
-	if(!ShouldShow && !videoActive && !dialogActive) return;
+	if(!ShouldShow && !videoActive && !dialogActive && !coverActive) return;
 
 	ShouldShow = false;
 
@@ -594,19 +610,21 @@ void TJS_INTF_METHOD tTVPBasicDrawDevice::Show()
 		// game frame を描き直し、表示中ならその上へ動画を重ねる。
 		DrawCompositedFrame();
 		if( videoVisible ) RenderVideoPresenters( false );
-	} else if( dialogActive ) {
-		// ダイアログ表示中は layer 更新が無いフレームでも、回ってきた新しい
-		// バックバッファへ game frame を描き直してから overlay を重ねる。
+	} else if( dialogActive || coverActive ) {
+		// ダイアログ / スクリーンカバー表示中は layer 更新が無いフレームでも、回ってきた
+		// 新しいバックバッファへ game frame を描き直してから overlay を重ねる。
 		DrawCompositedFrame();
 	}
 
 	// Layer 合成完了直後・Present 直前に Elements ダイアログをオーバーレイ
 	PresentDialogOverlay();
+	// スクリーンカバー (Elements の overlay より手前)
+	DrawScreenCover();
 
 #ifdef KRKRZ_USE_REPL
 	// overlay (動画/ダイアログ) 稼働時: 描画後・Present 前にバックバッファを
 	// 読み戻してキャプチャ (overlay 込みの実画面が撮れる)。
-	if( (videoActive || dialogActive) && TVPHasPendingScreenCapture() )
+	if( (videoActive || dialogActive || coverActive) && TVPHasPendingScreenCapture() )
 		FulfillScreenCaptureFromBackBuffer();
 #endif
 
@@ -723,6 +741,7 @@ bool tTVPBasicDrawDevice::CaptureWithOverlay( tTJSNI_Bitmap * bmp )
 	// Show() と同じ手順で 1 フレーム分をバックバッファへ描く (Present はしない)
 	DrawCompositedFrame();
 	PresentDialogOverlay();
+	DrawScreenCover();
 
 	bool ok = false;
 	ID3D11Texture2D *back = NULL, *stg = NULL;
@@ -1104,6 +1123,182 @@ void tTVPBasicDrawDevice::DrawTexturedQuad( float nl, float nt, float nr, float 
 	memcpy(mapped.pData, verts, sizeof(verts));
 	D3DContext->Unmap(VertexBuffer, 0);
 	D3DContext->Draw(4, 0);
+}
+//---------------------------------------------------------------------------
+// スクリーンカバー: 1x1 の色テクスチャ (α 付き) を α 合成でバックバッファ全面に描く
+static const char TVPBDDCoverShaderHLSL[] =
+	"struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };\n"
+	"Texture2D    tex : register(t0);\n"
+	"SamplerState smp : register(s0);\n"
+	"float4 PSCover(VSOut i) : SV_Target { return tex.Sample(smp, i.uv); }\n";
+//---------------------------------------------------------------------------
+void tTVPBasicDrawDevice::ReleaseCoverSnapshot()
+{
+	TVPSafeRelease(CoverSnapSRV);
+	TVPSafeRelease(CoverSnapTexture);
+}
+//---------------------------------------------------------------------------
+bool tTVPBasicDrawDevice::CaptureScreenCoverSnapshot()
+{
+	if( !D3DDevice || !D3DContext || !SwapChain || !BackBufferRTV ) return false;
+
+	// Show() と同じ手順で 1 フレーム分をバックバッファへ描く (覆い・Present はしない)
+	DrawCompositedFrame();
+	PresentDialogOverlay();
+
+	ID3D11Texture2D *back = NULL;
+	if( FAILED(SwapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&back)) || !back ) return false;
+	D3D11_TEXTURE2D_DESC bd;
+	back->GetDesc(&bd);
+	bool ok = true;
+	if( CoverSnapTexture ) {
+		D3D11_TEXTURE2D_DESC cd;
+		CoverSnapTexture->GetDesc(&cd);
+		if( cd.Width != bd.Width || cd.Height != bd.Height || cd.Format != bd.Format ) ReleaseCoverSnapshot();
+	}
+	if( !CoverSnapTexture ) {
+		D3D11_TEXTURE2D_DESC td = bd;
+		td.Usage = D3D11_USAGE_DEFAULT;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		td.CPUAccessFlags = 0;
+		td.MiscFlags = 0;
+		td.SampleDesc.Count = 1; td.SampleDesc.Quality = 0;
+		td.MipLevels = 1; td.ArraySize = 1;
+		if( FAILED(D3DDevice->CreateTexture2D(&td, NULL, &CoverSnapTexture)) ) ok = false;
+		else if( FAILED(D3DDevice->CreateShaderResourceView(CoverSnapTexture, NULL, &CoverSnapSRV)) ) {
+			ReleaseCoverSnapshot();
+			ok = false;
+		}
+	}
+	if( ok ) D3DContext->CopyResource(CoverSnapTexture, back);
+	back->Release();
+	return ok;
+}
+//---------------------------------------------------------------------------
+void tTVPBasicDrawDevice::DrawScreenCover()
+{
+	// 静止画が要らなくなっていれば捨てる
+	if( CoverSnapTexture && !TVPScreenCoverWantsSnapshot(Window) ) ReleaseCoverSnapshot();
+
+	tTVPScreenCoverPaint paint;
+	if( !TVPGetScreenCoverPaint(Window, paint) ) return;
+	if( !D3DDevice || !D3DContext || !BackBufferRTV || !VertexShader || !InputLayout || !VertexBuffer ) return;
+	if( paint.Snapshot ) { DrawScreenCoverSnapshot(paint.Alpha); return; }
+
+	if( !CoverPixelShader ) {
+		ID3DBlob *psBlob = NULL, *errBlob = NULL;
+		HRESULT hr = D3DCompile(TVPBDDCoverShaderHLSL, sizeof(TVPBDDCoverShaderHLSL)-1, "bddcover",
+			NULL, NULL, "PSCover", "ps_4_0", 0, 0, &psBlob, &errBlob);
+		TVPSafeRelease(errBlob);
+		if( FAILED(hr) ) { ErrorToLog(hr); return; }
+		hr = D3DDevice->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), NULL, &CoverPixelShader);
+		TVPSafeRelease(psBlob);
+		if( FAILED(hr) ) { ErrorToLog(hr); return; }
+	}
+	if( !CoverBlendState ) {
+		D3D11_BLEND_DESC bd; ZeroMemory(&bd, sizeof(bd));
+		bd.RenderTarget[0].BlendEnable = TRUE;
+		bd.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+		bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+		bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+		bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+		bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+		bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		HRESULT hr = D3DDevice->CreateBlendState(&bd, &CoverBlendState);
+		if( FAILED(hr) ) { ErrorToLog(hr); return; }
+	}
+	if( !CoverTexture ) {
+		D3D11_TEXTURE2D_DESC td; ZeroMemory(&td, sizeof(td));
+		td.Width = 1; td.Height = 1; td.MipLevels = 1; td.ArraySize = 1;
+		td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+		td.SampleDesc.Count = 1;
+		td.Usage = D3D11_USAGE_DYNAMIC;
+		td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		td.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		HRESULT hr = D3DDevice->CreateTexture2D(&td, NULL, &CoverTexture);
+		if( FAILED(hr) ) { ErrorToLog(hr); return; }
+		hr = D3DDevice->CreateShaderResourceView(CoverTexture, NULL, &CoverSRV);
+		if( FAILED(hr) ) { ErrorToLog(hr); TVPSafeRelease(CoverTexture); return; }
+	}
+
+	// 色 (メモリ上 B,G,R,A = 0xAARRGGBB)
+	{
+		D3D11_MAPPED_SUBRESOURCE mapped;
+		if( FAILED(D3DContext->Map(CoverTexture, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)) ) return;
+		*(tjs_uint32*)mapped.pData = ((tjs_uint32)paint.Alpha << 24) | (paint.RGB & 0xffffff);
+		D3DContext->Unmap(CoverTexture, 0);
+	}
+
+	D3D11_VIEWPORT vp; ZeroMemory(&vp, sizeof(vp));
+	vp.Width = (float)(SwapWidth ? SwapWidth : 1);
+	vp.Height = (float)(SwapHeight ? SwapHeight : 1);
+	vp.MinDepth = 0.0f; vp.MaxDepth = 1.0f;
+	D3DContext->RSSetViewports(1, &vp);
+	ID3D11RenderTargetView* rtvs[1] = { BackBufferRTV };
+	D3DContext->OMSetRenderTargets(1, rtvs, NULL);
+
+	UINT stride = sizeof(tTVPBDDVertex), offset = 0;
+	D3DContext->IASetInputLayout(InputLayout);
+	D3DContext->IASetVertexBuffers(0, 1, &VertexBuffer, &stride, &offset);
+	D3DContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+	D3DContext->VSSetShader(VertexShader, NULL, 0);
+	D3DContext->PSSetShader(CoverPixelShader, NULL, 0);
+	D3DContext->PSSetSamplers(0, 1, &SamplerPoint);
+	D3DContext->PSSetShaderResources(0, 1, &CoverSRV);
+	const float blendFactor[4] = { 0, 0, 0, 0 };
+	D3DContext->OMSetBlendState(CoverBlendState, blendFactor, 0xffffffff);
+
+	DrawTexturedQuad(-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f);
+
+	// 既定の状態へ戻す (他の描画は既定のブレンド = 無効を前提にしている)
+	ID3D11ShaderResourceView* nullsrv[1] = { NULL };
+	D3DContext->PSSetShaderResources(0, 1, nullsrv);
+	D3DContext->OMSetBlendState(NULL, NULL, 0xffffffff);
+}
+//---------------------------------------------------------------------------
+// 静止画のスクリーンカバー: 写しておいたバックバッファを、不透明度 (BLEND_FACTOR) で重ねる
+void tTVPBasicDrawDevice::DrawScreenCoverSnapshot( tjs_uint8 alpha )
+{
+	if( !CoverSnapSRV || !PixelShader ) return;
+	if( !CoverSnapBlendState ) {
+		D3D11_BLEND_DESC bd; ZeroMemory(&bd, sizeof(bd));
+		bd.RenderTarget[0].BlendEnable = TRUE;
+		bd.RenderTarget[0].SrcBlend = D3D11_BLEND_BLEND_FACTOR;
+		bd.RenderTarget[0].DestBlend = D3D11_BLEND_INV_BLEND_FACTOR;
+		bd.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+		bd.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+		bd.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+		bd.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+		bd.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		if( FAILED(D3DDevice->CreateBlendState(&bd, &CoverSnapBlendState)) ) return;
+	}
+
+	D3D11_VIEWPORT vp; ZeroMemory(&vp, sizeof(vp));
+	vp.Width = (float)(SwapWidth ? SwapWidth : 1);
+	vp.Height = (float)(SwapHeight ? SwapHeight : 1);
+	vp.MinDepth = 0.0f; vp.MaxDepth = 1.0f;
+	D3DContext->RSSetViewports(1, &vp);
+	ID3D11RenderTargetView* rtvs[1] = { BackBufferRTV };
+	D3DContext->OMSetRenderTargets(1, rtvs, NULL);
+
+	UINT stride = sizeof(tTVPBDDVertex), offset = 0;
+	D3DContext->IASetInputLayout(InputLayout);
+	D3DContext->IASetVertexBuffers(0, 1, &VertexBuffer, &stride, &offset);
+	D3DContext->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+	D3DContext->VSSetShader(VertexShader, NULL, 0);
+	D3DContext->PSSetShader(PixelShader, NULL, 0);   // α = 1 で出す PS。不透明度は BLEND_FACTOR
+	D3DContext->PSSetSamplers(0, 1, &SamplerPoint);
+	D3DContext->PSSetShaderResources(0, 1, &CoverSnapSRV);
+	const float f = alpha / 255.0f;
+	const float blendFactor[4] = { f, f, f, f };
+	D3DContext->OMSetBlendState(CoverSnapBlendState, blendFactor, 0xffffffff);
+
+	DrawTexturedQuad(-1.0f, 1.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 1.0f);
+
+	ID3D11ShaderResourceView* nullsrv[1] = { NULL };
+	D3DContext->PSSetShaderResources(0, 1, nullsrv);
+	D3DContext->OMSetBlendState(NULL, NULL, 0xffffffff);
 }
 //---------------------------------------------------------------------------
 void tTVPBasicDrawDevice::DrawViewportWallpaper( float sw, float sh )

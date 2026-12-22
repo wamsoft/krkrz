@@ -1,10 +1,9 @@
 //---------------------------------------------------------------------------
-//!@file エンジン設定 (-userconf) — ブラウザ UI
+//!@file エンジン設定 (-userconf)
 //
-// `-userconf` 付きで起動すると、ゲーム本体の初期化前にローカル HTTP サーバ
-// (appserve) を立ててブラウザで設定画面を開き、変更を <exe名>.cfu に保存して
-// 終了する。WINVER / SDL3 共通 (デスクトップのみ。KRKRZ_USERCONF_WEB)。
-// 実装は common/base/UserConfigWeb.cpp、画面は common/base/userconf_web/。
+// `-userconf` 付きで起動すると、ゲーム本体の初期化前に設定画面を開き、変更を
+// <exe名>.cfu に保存して終了する。WINVER / SDL3 共通 (デスクトップのみ)。
+// 画面は UserConfigScreen.h (KRKRZ_USERCONF)。
 // 設計: doc/UserConfig.md
 //---------------------------------------------------------------------------
 #ifndef __USER_CONFIG_H__
@@ -15,7 +14,7 @@
 //! @brief `-userconf` が指定されていれば設定画面を実行する。
 //! @return true: 実行した (呼び出し側はゲームを起動せずに終了する) /
 //!         false: 指定なし (通常起動を続ける)
-//!         KRKRZ_USERCONF_WEB が無いビルドでは常に false。
+//!         画面を出せないときと KRKRZ_USERCONF が無いビルドでは、理由を標準エラー出力へ出して true。
 bool TVPExecuteUserConfig();
 
 //! @brief 設定画面で編集する <exe名>.cfu のフルパス (プラットフォームごとの実装)。

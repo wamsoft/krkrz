@@ -1,10 +1,13 @@
 //---------------------------------------------------------------------------
 // OS にインストールされたフォントを名前だけ遅延登録する (generic / SDL3)
 //
-// ファイルは開かない。 family 名 → フォントファイルの対応を FontSystem の遅延テーブルへ
-// 入れておき、 実際に使われた時点で EnsureLazyFontLoaded が読む (fonts.json と同じ経路)。
+// ファイルは開かない。 family 名 → (フォントファイル, 書体番号) の対応を FontSystem の
+// 遅延テーブルへ入れておき、 実際に使われた時点で EnsureLazyFontLoaded が読む (fonts.json と同じ経路)。
 // これで Font.face に OS のフォント名 ("Meiryo" / "Noto Sans CJK JP" 等) を書けるように
 // なり、 既定フォントの候補にも OS の日本語フォントが入る。
+//
+// 書体番号は .ttc のため。 1 つのファイルに "Meiryo" と "Meiryo UI" のように別の family が
+// 入っているので、 ファイルだけ覚えると先頭の書体が開いてしまう。
 //
 // 優先順: 同梱 / fonts.json / 実行時登録 (先に登録された名前は上書きしない) → OS。
 //
@@ -12,7 +15,8 @@
 //             実行時に引くのでリンク依存は増えない。 地域名 (メイリオ等) も登録する
 //   Linux   : fontconfig (FcFontList)。 libfontconfig.so.1 を dlopen するので、
 //             無い環境 (最小構成のコンテナ等) では何もしない
-//   その他  : 未対応 (macOS の CoreText / Android の ASystemFontIterator は将来課題)
+//   macOS   : CoreText (SystemFontListMac.cpp)。 OS の表示言語での名前も登録する
+//   その他  : 未対応 (iOS の CoreText / Android の ASystemFontIterator は将来課題)
 //
 // -systemfont=no で無効にできる (配布物の見た目を OS に左右させたくない場合)。
 //---------------------------------------------------------------------------
@@ -24,14 +28,25 @@
 #include "DebugIntf.h"
 #include "CharacterSet.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
+#include "SystemFontListMac.h"
+#endif
+#endif
+
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace {
 
-// (family 名, ネイティブのファイルパス)
-typedef std::vector<std::pair<tjs_string, tjs_string>> tFontEntries;
+struct tFontEntry {
+	tjs_string name;	// family 名
+	tjs_string path;	// ネイティブのファイルパス
+	tjs_int index;		// ファイル内の書体番号 (.ttc 以外は 0)
+};
+typedef std::vector<tFontEntry> tFontEntries;
 
 #if defined(TVP_WIN32_DESKTOP)
 } // namespace
@@ -43,8 +58,8 @@ template<class T> void SafeRelease(T *&p) { if(p) { p->Release(); p = nullptr; }
 
 tjs_string ToTjs(const wchar_t *s) { return tjs_string(reinterpret_cast<const tjs_char *>(s)); }
 
-// ファミリの標準的な書体 (Regular 相当) のファイルパスを得る
-bool FamilyFilePath(IDWriteFontFamily *fam, tjs_string &path)
+// ファミリの標準的な書体 (Regular 相当) のファイルパスと書体番号を得る
+bool FamilyFilePath(IDWriteFontFamily *fam, tjs_string &path, tjs_int &index)
 {
 	IDWriteFont *font = nullptr;
 	if(FAILED(fam->GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
@@ -66,6 +81,7 @@ bool FamilyFilePath(IDWriteFontFamily *fam, tjs_string &path)
 					std::vector<wchar_t> buf(len + 1);
 					if(SUCCEEDED(local->GetFilePathFromKey(key, keySize, buf.data(), len + 1))) {
 						path = ToTjs(buf.data());
+						index = (tjs_int)face->GetIndex();
 						ok = true;
 					}
 				}
@@ -97,15 +113,16 @@ void EnumerateSystemFonts(tFontEntries &out)
 			IDWriteFontFamily *fam = nullptr;
 			if(FAILED(col->GetFontFamily(i, &fam)) || !fam) continue;
 			tjs_string path;
+			tjs_int index = 0;
 			IDWriteLocalizedStrings *names = nullptr;
-			if(FamilyFilePath(fam, path) && SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
+			if(FamilyFilePath(fam, path, index) && SUCCEEDED(fam->GetFamilyNames(&names)) && names) {
 				UINT32 nn = names->GetCount();
 				for(UINT32 k = 0; k < nn; k++) {
 					UINT32 len = 0;
 					if(FAILED(names->GetStringLength(k, &len))) continue;
 					std::vector<wchar_t> buf(len + 1);
 					if(SUCCEEDED(names->GetString(k, buf.data(), len + 1)))
-						out.emplace_back(ToTjs(buf.data()), path);
+						out.push_back({ ToTjs(buf.data()), path, index });
 				}
 			}
 			SafeRelease(names);
@@ -139,6 +156,7 @@ void EnumerateSystemFonts(tFontEntries &out)
 	typedef FcObjectSet *(*OsBuildProc)(const char *, ...);
 	typedef FcFontSet *(*ListProc)(FcConfig *, FcPattern *, FcObjectSet *);
 	typedef int (*GetStrProc)(const FcPattern *, const char *, int, FcChar8 **);
+	typedef int (*GetIntProc)(const FcPattern *, const char *, int, int *);
 	typedef int (*GetBoolProc)(const FcPattern *, const char *, int, int *);
 	typedef void (*FsDestroyProc)(FcFontSet *);
 	typedef void (*OsDestroyProc)(FcObjectSet *);
@@ -149,6 +167,7 @@ void EnumerateSystemFonts(tFontEntries &out)
 	OsBuildProc osBuild = (OsBuildProc)::dlsym(lib, "FcObjectSetBuild");
 	ListProc list = (ListProc)::dlsym(lib, "FcFontList");
 	GetStrProc getStr = (GetStrProc)::dlsym(lib, "FcPatternGetString");
+	GetIntProc getInt = (GetIntProc)::dlsym(lib, "FcPatternGetInteger");
 	GetBoolProc getBool = (GetBoolProc)::dlsym(lib, "FcPatternGetBool");
 	FsDestroyProc fsDestroy = (FsDestroyProc)::dlsym(lib, "FcFontSetDestroy");
 	OsDestroyProc osDestroy = (OsDestroyProc)::dlsym(lib, "FcObjectSetDestroy");
@@ -160,7 +179,7 @@ void EnumerateSystemFonts(tFontEntries &out)
 	}
 	FcConfig *cfg = init();
 	FcPattern *pat = patCreate();
-	FcObjectSet *os = osBuild("family", "style", "file", "scalable", (char *)0);
+	FcObjectSet *os = osBuild("family", "style", "file", "index", "scalable", (char *)0);
 	FcFontSet *fs = (cfg && pat && os) ? list(cfg, pat, os) : nullptr;
 	// family 名には Regular の書体のファイルを優先して当てる (先に入った名前が勝つ)。
 	// FreeType 側は "family style" で登録し、 family 名だけの別名は Regular の書体に
@@ -176,18 +195,27 @@ void EnumerateSystemFonts(tFontEntries &out)
 			if(getStr(p, "file", 0, &file) != FcResultMatch || !file) continue;
 			tjs_string path;
 			TVPUtf8ToUtf16(path, std::string(reinterpret_cast<const char *>(file)));
+			// .ttc 内の書体番号。 上位 16 ビットは可変フォントの named instance 番号なので落とす
+			int index = 0;
+			if(!getInt || getInt(p, "index", 0, &index) != FcResultMatch) index = 0;
+			index &= 0xffff;
+			// Regular かどうかは 1 番目の style (その書体の本来の名前) だけで決める。
+			// fontconfig は Light / Medium などにも 2 番目以降の style として "Regular" を
+			// 付けて返す (例 NotoSansCJK-Light.ttc: style=Light,Regular)。 2 番目まで見ると
+			// それらも Regular 扱いになり、 列挙順しだいで "Noto Sans CJK JP" に Light の
+			// ファイルが当たって family 名で引けなくなっていた (Steam Deck で再現)。
 			bool is_regular = false;
-			for(int n = 0; ; n++) {
+			{
 				FcChar8 *st = nullptr;
-				if(getStr(p, "style", n, &st) != FcResultMatch || !st) break;
-				if(std::string(reinterpret_cast<const char *>(st)) == "Regular") { is_regular = true; break; }
+				if(getStr(p, "style", 0, &st) == FcResultMatch && st &&
+				   std::string(reinterpret_cast<const char *>(st)) == "Regular") is_regular = true;
 			}
 			for(int n = 0; ; n++) {
 				FcChar8 *fam = nullptr;
 				if(getStr(p, "family", n, &fam) != FcResultMatch || !fam) break;
 				tjs_string name;
 				TVPUtf8ToUtf16(name, std::string(reinterpret_cast<const char *>(fam)));
-				(is_regular ? regular : others).emplace_back(name, path);
+				(is_regular ? regular : others).push_back({ name, path, index });
 			}
 		}
 		fsDestroy(fs);
@@ -198,6 +226,21 @@ void EnumerateSystemFonts(tFontEntries &out)
 	if(pat) patDestroy(pat);
 	if(cfg && cfgDestroy) cfgDestroy(cfg);
 	// libfontconfig は閉じない (FcFini を呼ばずに閉じると内部キャッシュが残るため)
+}
+
+#elif defined(__APPLE__) && TARGET_OS_OSX
+
+void EnumerateSystemFonts(tFontEntries &out)
+{
+	std::vector<tTVPMacFontEntry> fonts;
+	TVPEnumerateMacSystemFonts(fonts);
+	for(const auto &f : fonts) {
+		tFontEntry e;
+		TVPUtf8ToUtf16(e.name, f.name);
+		TVPUtf8ToUtf16(e.path, f.path);
+		e.index = f.index;
+		out.push_back(e);
+	}
 }
 
 #else
@@ -223,8 +266,8 @@ void TVPRegisterSystemFontsLazily( FontSystem& fs )
 	tjs_int added = 0;
 	for(const auto &e : entries) {
 		tjs_string storage;
-		if(fs.GetLazyFontStorage(e.first, storage)) continue;	// 同梱 / fonts.json を優先
-		fs.RegisterLazyFont(e.first, TVPNormalizeStorageName(ttstr(e.second.c_str())).AsStdString());
+		if(fs.GetLazyFontStorage(e.name, storage)) continue;	// 同梱 / fonts.json を優先
+		fs.RegisterLazyFont(e.name, TVPNormalizeStorageName(ttstr(e.path.c_str())).AsStdString(), e.index);
 		added++;
 	}
 	if(added)

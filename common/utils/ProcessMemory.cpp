@@ -18,7 +18,7 @@
 #include <cstdlib>
 #endif
 
-// プラットフォーム層 (nx/src, ps5/src) が登録する取得関数。
+// プラットフォーム層が登録する取得関数。
 static tTVPProcessMemoryProvider TVPProcessMemoryProviderFunc = nullptr;
 
 void TVPSetProcessMemoryProvider(tTVPProcessMemoryProvider provider)

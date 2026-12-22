@@ -2,6 +2,7 @@
 #include "tjsCommHead.h"
 #include "DrawDevice.h"
 #include "SDLDrawDevice.h"
+#include "BootError.h"   // 起動失敗の報告 / 診断情報 / -boottest
 #include "LayerIntf.h"
 #include "MsgImpl.h"
 #include "SysInitIntf.h"
@@ -23,6 +24,11 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <chrono>
+#include <string>
+#include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "app.h"
 
@@ -30,6 +36,8 @@
 #include "elements/ElementsDialogManager.h"
 #include "SDLDialogRenderer.h"
 #endif
+#include "ScreenCover.h"
+
 
 // section 計測は ThreadIntf.h の TVPRenderStatsScopedTimer を経由する。
 
@@ -152,25 +160,194 @@ iTVPDialogRenderer * tTVPSDLDrawDevice::GetDialogRenderer()
 {
 	return DialogRenderer.get();
 }
+void tTVPSDLDrawDevice::ReplaceDialogRenderer(tTVPSDLDialogRenderer *renderer)
+{
+	DialogRenderer.reset(renderer);
+}
 #endif
+//---------------------------------------------------------------------------
+// renderer 初期化: 診断ログとフォールバック
+//
+//   SDL_CreateRenderer(window, NULL) は SDL 内部で全 render driver を順に試す
+//   ため、「作成そのものに失敗する」ケースは SDL 側で勝手に次へ落ちる。
+//   問題になるのはその先で、
+//     - backend の作成は成功するのに texture 作成や描画が通らない
+//     - `-renderer=` で明示指定した backend がこの環境に無い / 作れない
+//   という場合。これらは mRenderer=NULL または「描けない renderer」のまま
+//   先へ進み、Show() が毎フレーム素通りして画面が一切更新されない
+//   (利用者からは「ウィンドウが出ない」としか見えない) 状態になる。
+//   実環境では D3D/GL をフックする常駐オーバーレイ (Steam / Discord /
+//   録画ツール / ドライバ付属のゲームバー等) が入った機体で報告がある。
+//
+//   そこで
+//     1. 初期化時の環境を MASTER でも残るレベルで 1 行ダンプし、
+//     2. backend を明示しながら順に試して「最低限の描画が通ったもの」を採用、
+//     3. 全滅したらネイティブのエラーダイアログを出して例外にする
+//   という作りにする。
+//---------------------------------------------------------------------------
+// この SDL ビルドに name の render driver が存在するか (完全一致)。
+static bool TVPHasRenderDriver(const char *name)
+{
+	if (!name) return true;	// NULL = SDL 既定。常に試す
+	const int n = SDL_GetNumRenderDrivers();
+	for (int i = 0; i < n; ++i) {
+		const char *d = SDL_GetRenderDriver(i);
+		if (d && SDL_strcasecmp(d, name) == 0) return true;
+	}
+	return false;
+}
+//---------------------------------------------------------------------------
+static std::string TVPGetAvailableRenderDrivers()
+{
+	std::string list;
+	const int n = SDL_GetNumRenderDrivers();
+	for (int i = 0; i < n; ++i) {
+		const char *d = SDL_GetRenderDriver(i);
+		if (!d) continue;
+		if (!list.empty()) list += ",";
+		list += d;
+	}
+	return list;
+}
+//---------------------------------------------------------------------------
+// 作成直後の renderer で最小限の描画を通し、「作れたのに使えない」個体を弾く。
+// present はしない (この時点で window はまだ非表示。表示前の flip を増やさない)。
+static bool TVPProbeRenderer(SDL_Renderer *renderer, std::string &err)
+{
+	SDL_Texture *probe = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+		SDL_TEXTUREACCESS_STREAMING, 16, 16);
+	if (!probe) {
+		err = std::string("SDL_CreateTexture: ") + SDL_GetError();
+		return false;
+	}
+	void *pixels = nullptr;
+	int pitch = 0;
+	if (!SDL_LockTexture(probe, NULL, &pixels, &pitch)) {
+		err = std::string("SDL_LockTexture: ") + SDL_GetError();
+		SDL_DestroyTexture(probe);
+		return false;
+	}
+	SDL_memset(pixels, 0, (size_t)pitch * 16);
+	SDL_UnlockTexture(probe);
+
+	bool ok = SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+	if (ok) ok = SDL_RenderClear(renderer);
+	if (ok) ok = SDL_RenderTexture(renderer, probe, NULL, NULL);
+	if (!ok) err = std::string("render: ") + SDL_GetError();
+	SDL_DestroyTexture(probe);
+	return ok;
+}
+//---------------------------------------------------------------------------
+// renderer が一つも作れなかったときの最終処理。
+// 黙って真っ黒なまま進むと原因が分からないので、ここで必ず利用者に見せる。
+// window はまだ非表示なので、メッセージボックスの親には渡さない (親が隠れて
+// いると box 自体が見えない環境があるため)。
+static void TVPReportRendererInitFailure(const std::string &tried,
+	const std::string &drivers, const std::string &lastError)
+{
+	std::string detail;
+	detail += "tried: " + (tried.empty() ? std::string("(none)") : tried) + "\n";
+	detail += "available: " + (drivers.empty() ? std::string("(none)") : drivers) + "\n";
+	detail += "video: " + TVPDescribeVideoDrivers() + "\n";
+	detail += "overlays: " + TVPGetLoadedOverlayModules() + "\n";
+	detail += "last error: " + (lastError.empty() ? std::string("(none)") : lastError);
+
+	// 画面に出してそのまま終了する。 renderer が一つも使えない状態では
+	// この先どのみち何も描けないし、 例外にして流すと本体の未処理例外処理が
+	// 二枚目のダイアログを出してしまう (利用者には同じ話が二度出る)。
+	TVPAbortBoot("E-RENDER-01", "no usable renderer", detail,
+		tTVPBootHint::Renderer);
+}
 //---------------------------------------------------------------------------
 void tTVPSDLDrawDevice::InitRenderer(SDL_Window *sdl_wnd)
 {
 	// 起動オプション `-renderer=<name>` で SDL3 backend を明示指定可能。空ならデフォルト。
 	const char *requested = TVPSDLRendererName.empty() ? NULL : TVPSDLRendererName.c_str();
-	mRenderer = CreateSDLRenderer(sdl_wnd, requested);
+
+	const std::string drivers = TVPGetAvailableRenderDrivers();
+	{
+		int ww = 0, wh = 0;
+		SDL_GetWindowSize(sdl_wnd, &ww, &wh);
+		const char *video = SDL_GetCurrentVideoDriver();
+		const char *hint = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+		// MASTER でも残るよう WARNING で出す (「画面が出ない」報告の一次切り分け用)。
+		TVPLOG_WARNING("[renderer] init: requested={} video={} drivers=[{}] window={}x{} flags=0x{:x} hint={} overlays={}",
+			requested ? requested : "(default)",
+			video ? video : "?",
+			drivers, ww, wh,
+			(unsigned long long)SDL_GetWindowFlags(sdl_wnd),
+			hint ? hint : "(unset)",
+			TVPGetLoadedOverlayModules());
+	}
+
+	// 試行順。NULL (= SDL 既定) は SDL 内部で全 driver を順に試すので、
+	// 以降の明示指定は「既定が作成に成功したのに使えなかった」場合の保険。
+	std::vector<const char *> candidates;
+	if (requested) candidates.push_back(requested);
+	candidates.push_back(NULL);
+	candidates.push_back("direct3d12");
+	candidates.push_back("direct3d11");
+	candidates.push_back("opengl");
+	candidates.push_back("vulkan");
+	candidates.push_back("direct3d");
+	candidates.push_back("software");
+
+	std::vector<std::string> triedList;
+	std::string lastError;
+	// 人工的に「どれも使えなかった」状態を作り、 エラー表示の出かたを確かめる
+	const bool forceFail = TVPIsBootTestStage("renderer");
+	for (size_t i = 0; !forceFail && i < candidates.size(); ++i) {
+		const char *name = candidates[i];
+		if (!TVPHasRenderDriver(name)) continue;	// この環境に無い backend は飛ばす
+		const std::string key = name ? name : "(default)";
+		bool dup = false;
+		for (const std::string &t : triedList) {
+			if (SDL_strcasecmp(t.c_str(), key.c_str()) == 0) { dup = true; break; }
+		}
+		if (dup) continue;
+		triedList.push_back(key);
+
+		SDL_Renderer *renderer = CreateSDLRenderer(sdl_wnd, name);
+		if (!renderer) {
+			lastError = SDL_GetError();
+			TVPLOG_WARNING("[renderer] SDL_CreateRenderer({}) failed: {}", key, lastError);
+			continue;
+		}
+		const char *got = SDL_GetRendererName(renderer);
+		std::string probeError;
+		if (!TVPProbeRenderer(renderer, probeError)) {
+			lastError = probeError;
+			TVPLOG_WARNING("[renderer] backend '{}' created but unusable: {}",
+				got ? got : "?", probeError);
+			DestroySDLRenderer(renderer);
+			continue;
+		}
+		mRenderer = renderer;
+		if (i > 0) {
+			// 既定以外に落ちたことは MASTER でも残す。
+			TVPLOG_WARNING("[renderer] fallback: using '{}' (requested={})",
+				got ? got : "?", requested ? requested : "(default)");
+		}
+		break;
+	}
+
 	if (!mRenderer) {
-		const char *err = SDL_GetError();
-		TVPLOG_ERROR("tTVPSDLDrawDevice::InitRenderer() failed (requested={}):{}",
-			requested ? requested : "(default)", err);
+		if (forceFail) lastError = "forced by -boottest=renderer";
+		std::string tried;
+		for (const std::string &t : triedList) {
+			if (!tried.empty()) tried += ",";
+			tried += t;
+		}
+		TVPReportRendererInitFailure(tried, drivers, lastError);	// 表示して終了する (戻らない)
 		return;
 	}
+
 	const char *backend = SDL_GetRendererName(mRenderer);
 	TVPLOG_INFO("tTVPSDLDrawDevice::InitRenderer renderer={} (requested={})",
 		backend ? backend : "?",
 		requested ? requested : "(default)");
 
-	// --- sRGB 調査用診断 (PS5 AGC / NX Vulkan の washed-out / 白い 解析) ---
+	// --- sRGB 調査用診断 (家庭用機で色が白っぽくなる件の解析) ---
 	// 症状は SDL_GPU backend 共通。原因切り分けの核心は「最終 swapchain が
 	// 実際に _SRGB encode する format か否か」。これだけ実機ログで確定すれば
 	// 正解パッチ (UNORM 全段 passthrough 化 / SRGB_LINEAR 対称化) が一意に決まる。
@@ -251,12 +428,70 @@ void tTVPSDLDrawDevice::DestroyRenderer()
 			SDL_DestroyTexture(mWallpaperTexture);
 			mWallpaperTexture = nullptr;
 		}
+		if (mCoverSnapTex) {
+			SDL_DestroyTexture(mCoverSnapTex);
+			mCoverSnapTex = nullptr;
+		}
 		DestroySDLRenderer(mRenderer);
 		mRenderer = nullptr;
 	}
 }
 //---------------------------------------------------------------------------
-void tTVPSDLDrawDevice::DestroyTexture() 
+//---------------------------------------------------------------------------
+// スクリーンカバー (Window.screenCover) を描画先全面に重ねる。Elements の overlay より
+// 手前、デバッグ用の表示より奥 (common/visual/ScreenCover.h)
+void tTVPSDLDrawDevice::RenderScreenCover(SDL_Renderer *renderer)
+{
+	if (!renderer || !Window) return;
+	if (mCoverSnapTex && !TVPScreenCoverWantsSnapshot(Window)) {
+		SDL_DestroyTexture(mCoverSnapTex);
+		mCoverSnapTex = nullptr;
+	}
+	tTVPScreenCoverPaint paint;
+	if (!TVPGetScreenCoverPaint(Window, paint)) return;
+	if (paint.Snapshot) {
+		if (!mCoverSnapTex) return;
+		SDL_SetTextureBlendMode(mCoverSnapTex, SDL_BLENDMODE_BLEND);
+		SDL_SetTextureAlphaMod(mCoverSnapTex, paint.Alpha);
+		SDL_RenderTexture(renderer, mCoverSnapTex, NULL, NULL);
+		return;
+	}
+	SDL_BlendMode old = SDL_BLENDMODE_NONE;
+	SDL_GetRenderDrawBlendMode(renderer, &old);
+	SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+	SDL_SetRenderDrawColor(renderer, (Uint8)((paint.RGB >> 16) & 0xff),
+		(Uint8)((paint.RGB >> 8) & 0xff), (Uint8)(paint.RGB & 0xff), paint.Alpha);
+	SDL_RenderFillRect(renderer, NULL);
+	SDL_SetRenderDrawBlendMode(renderer, old);
+}
+//---------------------------------------------------------------------------
+// 静止画のスクリーンカバー: 描きかけの画面 (レイヤ + Elements の overlay) を読み戻して写す
+void tTVPSDLDrawDevice::CaptureCoverSnapshot(SDL_Renderer *renderer)
+{
+	SDL_Surface *surf = SDL_RenderReadPixels(renderer, NULL);
+	if (!surf) return;
+	if (mCoverSnapTex) { SDL_DestroyTexture(mCoverSnapTex); mCoverSnapTex = nullptr; }
+	mCoverSnapTex = SDL_CreateTextureFromSurface(renderer, surf);
+	SDL_DestroySurface(surf);
+	SnapshotOK = mCoverSnapTex != nullptr;
+}
+//---------------------------------------------------------------------------
+bool tTVPSDLDrawDevice::CaptureScreenCoverSnapshot()
+{
+	if (!mRenderer) return false;
+	SnapshotPass = true;
+	SnapshotOK = false;
+	try {
+		Show();
+	} catch (...) {
+		SnapshotPass = false;
+		throw;
+	}
+	SnapshotPass = false;
+	return SnapshotOK;
+}
+//---------------------------------------------------------------------------
+void tTVPSDLDrawDevice::DestroyTexture()
 {
 	if(Texture) {
 		SDL_DestroyTexture(Texture);
@@ -275,7 +510,7 @@ void tTVPSDLDrawDevice::CreateTexture()
 			// XRGB8888 / ARGB8888 (LE) は B,G,R,X / B,G,R,A で DIB と一致するため R/B swap 不要。
 			// XBGR8888 / ABGR8888 (LE) は R,G,B,X / R,G,B,A で R/B swap が要る。
 			// mPreferredTextureFormat は renderer の好む format で、SW renderer のときは
-			// framebuffer (PS5 では XBGR8888) に揃うので fast path に乗る代わりに swap が要る。
+			// framebuffer (一部の家庭用機では XBGR8888) に揃うので fast path に乗る代わりに swap が要る。
 			Texture = CreateTexture(mPreferredTextureFormat, SDL_TEXTUREACCESS_STREAMING, w, h);
 			if( !Texture ) {
 				const char *err = SDL_GetError();
@@ -394,6 +629,10 @@ void TJS_INTF_METHOD tTVPSDLDrawDevice::Show()
 		// Layer 合成完了後・SDL_RenderPresent 直前に Elements ダイアログをオーバーレイ。
 		// (ゲーム描画より前に置くとそのあとの flip/copy で上書きされる)
 		PresentDialogOverlay();
+		// 静止画のスクリーンカバーを撮る描画はここまで (覆いもデバッグ用の表示も描かない)
+		if (SnapshotPass) { CaptureCoverSnapshot(renderer); return; }
+		// スクリーンカバー (Elements の overlay より手前、デバッグ用の表示より奥)
+		RenderScreenCover(renderer);
 		{
 			KRKRZ_RENDER_STATS_SCOPE(TVPRenderStatsAddShowOverlay);
 			// メモリ状態オーバレイ (OFF 時は no-op)
@@ -550,7 +789,7 @@ tTVPSDLDrawDevice::Render(std::function<void(SDL_Renderer *renserer)> func)
 	if (mRenderer) {
 		// SDL_SetRenderLogicalPresentation で logical (= mSurfaceWidth/Height) → physical
 		// (= window 実フレームバッファ) のスケーリングを SDL に任せる。
-		// 例えば PS5 では SDL_WINDOW_FULLSCREEN により window 実サイズが 4K になっても、
+		// 例えば一部の家庭用機では SDL_WINDOW_FULLSCREEN により window 実サイズが 4K になっても、
 		// mSurfaceWidth/Height は form.cpp で渡した 1920x1080 のまま固定なので、
 		// この設定がないと DestRect (logical 座標) が物理 1:1 として扱われ 4K 左上に張り付く。
 		//
@@ -575,6 +814,7 @@ tTVPSDLDrawDevice::Render(std::function<void(SDL_Renderer *renserer)> func)
 			DrawViewportBackground(mRenderer, sw, sh);
 		}
 		func(mRenderer);
+		if (SnapshotPass) return; // 静止画を撮る描画は画面に出さない
 		{
 			KRKRZ_RENDER_STATS_SCOPE(TVPRenderStatsAddShowPresent);
 			SDL_RenderPresent(mRenderer);
@@ -627,6 +867,9 @@ tTVPSDLDrawDevice::ShowVideo()
 			KRKRZ_RENDER_STATS_SCOPE(TVPRenderStatsAddShowTex);
 			VideoPresenter->RenderVideoFrame(ctx);
 		}
+		if (SnapshotPass) { CaptureCoverSnapshot(renderer); return; }
+		// スクリーンカバー (動画が画面を覆っている間も重ねる)
+		RenderScreenCover(renderer);
 		{
 			KRKRZ_RENDER_STATS_SCOPE(TVPRenderStatsAddShowOverlay);
 			// ムービー再生中も FPS/メモリを観測したいので Show() と同じく末尾で呼ぶ。

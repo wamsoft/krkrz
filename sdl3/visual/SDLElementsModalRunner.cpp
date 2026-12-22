@@ -4,9 +4,11 @@
 // krkrz overlay 経路 (TVPElementsDialogManager) を nested pump で駆動する。
 //---------------------------------------------------------------------------
 #include "tjsCommHead.h"
+#include "../base/PocketScreenWindow.h"   // ゲーム中に開く本体の画面
 #include "SDLElementsModalRunner.h"
 #include "DialogEventHandler.h"
 #include "ElementsDialogManager.h"
+#include "DrawDevice.h"  // TVPGetDialogOverlayPresentCount
 #include "DebugIntf.h"
 #include "EventIntf.h"     // TVPDeliverWindowUpdateEvents / TVPGetSystemEventDisabledState
 #include "LogIntf.h"       // TVPLOG_INFO (pump 診断ログ)
@@ -122,10 +124,23 @@ elements_modal::event_callback MakeHandlerBridge(iTVPDialogEventHandler* handler
 // アクティブか」ではなく「自分の handler のインスタンスがアクティブか」で
 // 終了判定する (背景の非モーダル常駐 UI が居ても抜けられる)。 抜けたら結果を
 // 取り出す。 overlay モーダル / フロー overlay の双方で共有。
-void PumpModalLoop(SDL3Application* app, tTVPElementsDialogManager& mgr,
+// 新しいフレームがまったく出てこない時間の上限。 通常は毎 pump で
+// RequestUpdate → Show() が走るので 16ms 程度で提示回数が増える。 これだけ
+// 待っても 1 枚も増えないなら描画が止まっている (ウィンドウ未表示・テクスチャ
+// 未生成など) ので、 畳んで呼出側がネイティブのダイアログへ回せるようにする。
+const Uint64 kModalNoPaintTimeoutMs = 500;
+
+//! @return  true  = 通常どおり閉じた (out_result 有効)
+//!          false = 一度も描画されなかったので中断した (呼出側はネイティブへ)
+bool PumpModalLoop(SDL3Application* app, tTVPElementsDialogManager& mgr,
                    iTVPDialogEventHandler* handler,
                    tTVPElementsModalResult& out_result)
 {
+	// 提示回数が最後に増えた時刻。 増えないまま時間が経ったら描画が止まって
+	// いると判断する。
+	tjs_uint64 lastPresent   = TVPGetDialogOverlayPresentCount();
+	Uint64     lastPresentMs = SDL_GetTicks();
+
 	while (mgr.IsHandlerActive(handler)) {
 		SDL_PumpEvents();
 		SDL_Event ev;
@@ -155,6 +170,7 @@ void PumpModalLoop(SDL3Application* app, tTVPElementsDialogManager& mgr,
 		}
 
 		app->AppIterate();
+		TVPPocketScreenIterate();
 		app->SendPadEvent();
 		if (!app->IsInBackground()) app->RequestUpdate();
 		app->Dispatch();
@@ -176,6 +192,24 @@ void PumpModalLoop(SDL3Application* app, tTVPElementsDialogManager& mgr,
 		TVPDrainREPL();   // modal ブロック中も -replfile / Agent を処理する
 			              // (boot ランチャー等のモーダルを外部エージェントで検証可能に)
 #endif
+		// 描画が回っていなければ (ウィンドウ未表示・テクスチャ未生成など)
+		// overlay は描かれない。 そのまま回し続けると「真っ黒のまま固まった」
+		// ようにしか見えないので、 畳んで呼出側へ返す。
+		//   バックグラウンド中は pump 自身が RequestUpdate を止めているので
+		//   除外する (alt-tab しただけでモーダルが消えてしまわないように)。
+		const tjs_uint64 present = TVPGetDialogOverlayPresentCount();
+		if (present != lastPresent) {
+			lastPresent   = present;
+			lastPresentMs = SDL_GetTicks();
+		} else if (!app->IsInBackground() &&
+		           (SDL_GetTicks() - lastPresentMs) > kModalNoPaintTimeoutMs) {
+			TVPAddImportantLog(TJS_W("ElementsModal overlay: not presented; "
+				"falling back to the native dialog"));
+			mgr.Close(handler);
+			mgr.FlushPendingTeardowns();
+			return false;
+		}
+
 #ifdef __EMSCRIPTEN__
 		// wasm: SDL_Delay でメインスレッドをブロックするとブラウザのイベント
 		// ループが止まる (描画・入力・オーディオが凍る)。JSPI で次フレームまで
@@ -196,6 +230,17 @@ void PumpModalLoop(SDL3Application* app, tTVPElementsDialogManager& mgr,
 	// "close_on_click" / フロー <exit> で finish した場合は mgr が結果を
 	// スナップ済み。 Esc/外部 Close 等で結果が無い場合は空のまま返る。
 	mgr.TakeLastModalResult(handler, out_result.Action, out_result.Values);
+	return true;
+}
+
+// オーバーレイで出せる状態か。 DrawDevice が一度も画面を提示していない段階
+// (ウィンドウ構築中など) は、 出しても描かれないので最初から断る。
+bool CanPresentOverlay(const tjs_char* who)
+{
+	if (TVPGetDialogOverlayPresentCount() != 0) return true;
+	TVPAddImportantLog(ttstr(who) +
+		TJS_W(": no frame presented yet; the native dialog is used instead"));
+	return false;
 }
 
 }  // anonymous
@@ -291,6 +336,7 @@ bool TVPRunElementsModalOverlay(
 		TVPAddImportantLog(TJS_W("ElementsModal overlay: SDL3Application not available"));
 		return false;
 	}
+	if (!CanPresentOverlay(TJS_W("ElementsModal overlay"))) return false;
 
 	// 呼出側が用意した handler をそのまま渡す。 state widget 値変化と
 	// 全 button click が OnAction に来る。 "close_on_click": true な button は
@@ -307,8 +353,7 @@ bool TVPRunElementsModalOverlay(
 	}
 
 	// 既存ゲームの iterate を nested で回し、 閉じたら結果を取り出す。
-	PumpModalLoop(app, mgr, handler, out_result);
-	return true;
+	return PumpModalLoop(app, mgr, handler, out_result);
 }
 
 //---------------------------------------------------------------------------
@@ -329,12 +374,12 @@ bool TVPRunElementsFlowOverlayManifest(
 		TVPAddImportantLog(TJS_W("ElementsFlow overlay: SDL3Application not available"));
 		return false;
 	}
+	if (!CanPresentOverlay(TJS_W("ElementsFlow overlay"))) return false;
 	// ブロッキングフローは modal=true (背景 UI / ゲームへ入力を通さない)。
 	if (!mgr.StartFlowFromManifest(manifest_path, handler, nullptr, /*modal=*/true)) {
 		return false;
 	}
-	PumpModalLoop(app, mgr, handler, out_result);
-	return true;
+	return PumpModalLoop(app, mgr, handler, out_result);
 }
 
 bool TVPRunElementsFlowOverlayScreens(
@@ -353,9 +398,9 @@ bool TVPRunElementsFlowOverlayScreens(
 		TVPAddImportantLog(TJS_W("ElementsFlow overlay: SDL3Application not available"));
 		return false;
 	}
+	if (!CanPresentOverlay(TJS_W("ElementsFlow overlay"))) return false;
 	if (!mgr.StartFlowFromScreens(screens, entry, handler, nullptr, /*modal=*/true)) {
 		return false;
 	}
-	PumpModalLoop(app, mgr, handler, out_result);
-	return true;
+	return PumpModalLoop(app, mgr, handler, out_result);
 }

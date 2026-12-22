@@ -390,6 +390,9 @@ public:
 	void PrimaryMouseMove(tjs_int x, tjs_int y, tjs_uint32 flags);
 	void ForceMouseLeave();
 	void ForceMouseRecheck();
+	// (x, y) にあるレイヤのカーソルをウィンドウへ当てるだけ。 enter/leave/move は
+	// 配らず、 LastMouseMove* も更新しない (Elements オーバーレイ表示中用)。
+	void UpdateMouseCursorAt(tjs_int x, tjs_int y);
 	void MouseOutOfWindow();
 	void LeaveMouseFromTree(tTJSNI_BaseLayer *root); // force to leave mouse
 

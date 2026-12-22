@@ -223,6 +223,7 @@ class A11yChoiceLayer extends Layer
 class A11yScene extends DemoScene
 {
     var SEC_X = 24, INFO_X = 620, INFO_W = 320;
+    var decidedY = 150;        // 状態欄の「決定:」の行の y (redrawInfo が更新。読み上げの枠に使う)
 
     // 1. 選択肢 (setGameA11y)
     var CHOICES = [];          // create で現在言語の文字列を入れる
@@ -321,7 +322,10 @@ class A11yScene extends DemoScene
                 rect : [ CH_X + 8, CH_Y + 8 + i * CH_ROW, CH_W - 16, CH_ROW - 6 ]
             ]);
         }
-        nodes.add(%[ id : "result", role : "label", name : I18n.t("a11y.choice.result"), value : notYet(decided) ]);
+        // 位置 (rect) を付ける: 位置の無いノードは枠が出せず、Android では巡回から外れる。
+        // 結果は右の状態欄の「決定:」の行に出しているので、その行を指す。
+        nodes.add(%[ id : "result", role : "label", name : I18n.t("a11y.choice.result"), value : notYet(decided),
+                     rect : [ INFO_X + 14, decidedY, INFO_W - 28, 22 ] ]);
         // focus を渡すとスクリーンリーダーのフォーカスはそちらが優先される。
         // 選択肢のレイヤにフォーカスがある間だけ渡す (それ以外は a11yLayers が
         // focusedLayer を使う)。
@@ -462,6 +466,7 @@ class A11yScene extends DemoScene
         if (f === choiceLayer) fn = I18n.t("a11y.st.choice") + CHOICES[choiceIndex];
         else if (f !== void && f !== null && typeof f.label != "undefined") fn = f.label;
         y = line(y, I18n.t("a11y.st.focus") + fn);
+        decidedY = y;
         y = line(y, I18n.t("a11y.st.decided") + notYet(decided));
         y = line(y, I18n.t("a11y.st.pressed") + notYet(lastPress));
         y += 8;

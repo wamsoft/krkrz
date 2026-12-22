@@ -11,10 +11,12 @@
 #endif
 
 #include "app.h"
+#include "../base/PocketScreenWindow.h"   // ゲーム中に開く本体の画面
+#include "BootError.h"   // 起動失敗の報告 / -boottest
 #include "OpenGLContext.h"
 #include "MsgImpl.h"       // TVPCannotShowModal* (generic)
 #include "WindowIntf.h"    // TVPGetWindowCount
-#include "SysInitIntf.h"   // TVPGetCommandLine (-maximizebox)
+#include "SysInitIntf.h"   // TVPGetCommandLine (-maximizebox, -fullscreen)
 #ifdef KRKRZ_USE_REPL
 #include "REPL.h"          // TVPDrainREPL: modal 中も REPL/agent を回す
 #endif
@@ -40,12 +42,11 @@
 
 // ホスト (ゲーム本体) 向けテキスト入力のベースライン有効化を現在の状況に合わせる。
 //
-// デスクトップは常時有効でよい。 オンスクリーンキーボードを持つ環境 (NX / PS5 /
-// Android) は SDL_StartTextInput がキーボード UI を出してしまう (NX ならブロッキング
-// の swkbd アプレット、 PS5 なら SceImeDialog) ため、 従来は一切呼んでいなかった。
-// しかしそれだと物理 (USB) キーボードを繋いだときに SDL_SendKeyboardText() が
+// デスクトップは常時有効でよい。 オンスクリーンキーボードを持つ環境 (家庭用機 /
+// Android) は SDL_StartTextInput がキーボード UI を出してしまう (家庭用機では
+// ブロッキングする文字入力の画面)。 かといって一切呼ばないと、 物理 (USB) キーボードを繋いだときに SDL_SendKeyboardText() が
 // SDL_TextInputActive() のゲートで捨てられ、 ESC や矢印などのキーイベントだけ届いて
-// 文字が一切入力できない (NX 実機で確認)。
+// 文字が一切入力できない (家庭用機実機で確認)。
 //
 // 物理キーボードがある場合は SDL 側の自動判定 (AutoShowingScreenKeyboard) が
 // キーボード UI の表示を抑止するので、 有効化してよい。 キーボードは実行中に
@@ -93,8 +94,8 @@ static bool TVPBaselineTextInputWanted()
 
 // OS のスクリーンキーボードが「非ブロッキングの浮動オーバレイ」か。
 // Steam Deck の OSK (steam://open/keyboard) がこれで、 StartTextInput で出して
-// StopTextInput で閉じられる。 NX の swkbd / PS5 の SceImeDialog はブロッキング
-// アプレットなので false (focus 程度で勝手に開いてはいけない)。
+// StopTextInput で閉じられる。 家庭用機の文字入力の画面はブロッキング
+// するので false (focus 程度で勝手に開いてはいけない)。
 // Elements 側の HostScreenKeyboardIsFloating (ElementsDialogManager.cpp) と
 // 対になる判定。
 static bool TVPScreenKeyboardIsFloating()
@@ -106,7 +107,7 @@ static bool TVPScreenKeyboardIsFloating()
 // 浮動スクリーンキーボード環境 (Deck) では、 ベースライン無効でも
 // テキストを受けたいレイヤ (imeMode != imDisable) に focus がある間は
 // StartTextInput する。 このタイミングで Steam OSK が出て、 focus が外れる
-// (imDisable に戻る) と閉じる。 ブロッキングアプレットの環境 (NX/PS5) では
+// (imDisable に戻る) と閉じる。 ブロッキングアプレットの環境 (家庭用機) では
 // 従来どおり開始しない (入力手段はゲーム側ソフトキーボード / Elements の VK)。
 // Elements ダイアログのテキスト欄は別経路
 // (ElementsDialogManager::UpdateFocusDrivenTextInput) が同じ考え方で制御する。
@@ -128,6 +129,31 @@ static void TVPUpdateBaselineTextInput(SDL_Window* window, tTVPImeMode imeMode)
 		SDL_StopTextInput(window);
 	}
 }
+#if defined(TVP_USE_OPENGL)
+//---------------------------------------------------------------------------
+// ゲームの窓に SDL_WINDOW_OPENGL が要るか。
+//   -drawdevice=sdl        … SDL_Renderer 経路。 GL は要らない
+//   -drawdevice=sdlogl/ogl … GL を直接使う。 要る
+//   未指定                 … 既定が SDLOGLDrawDevice なので要る
+// ただし -drawdevice=sdl でも -renderer=opengl* を明示されているときは、
+// SDL の GL renderer が窓側のフラグを要求するので付ける。
+//---------------------------------------------------------------------------
+static bool TVPNeedsOpenGLWindow()
+{
+	tTJSVariant val;
+	bool needs = true;
+	if (TVPGetCommandLine(TJS_W("-drawdevice"), &val)) {
+		if (ttstr(val) == TJS_W("sdl")) needs = false;
+	}
+	if (!needs && TVPGetCommandLine(TJS_W("-renderer"), &val)) {
+		ttstr r(val);
+		if (r == TJS_W("opengl") || r == TJS_W("opengles") || r == TJS_W("opengles2"))
+			needs = true;
+	}
+	return needs;
+}
+#endif
+//---------------------------------------------------------------------------
 
 SDL3WindowForm::SDL3WindowForm(class tTJSNI_Window* win)
  : TTVPWindowForm(win)
@@ -147,7 +173,18 @@ SDL3WindowForm::SDL3WindowForm(class tTJSNI_Window* win)
 {
 	SDL_WindowFlags flags = SDL_WINDOW_HIDDEN;
 #if defined(TVP_USE_OPENGL)
-	flags |= SDL_WINDOW_OPENGL;
+	// SDL_WINDOW_OPENGL を付けるかどうかは、 実際に使う DrawDevice / renderer で
+	// 決める。 このフラグ付きの SDL_CreateWindow は**その場で GL/GLES の
+	// ライブラリを読みに行く**ので、 GL を使わない構成にまで付けると、
+	// GL を初期化できない環境で窓すら作れなくなる
+	// (実例: Steam オーバーレイ注入下の
+	//  "Could not initialize OpenGL / GLES library" で画面が出ない)。
+	if (TVPNeedsOpenGLWindow()) {
+		flags |= SDL_WINDOW_OPENGL;
+	} else {
+		TVPLOG_INFO("SDL3WindowForm: creating the window without SDL_WINDOW_OPENGL "
+			"(the selected draw device does not use OpenGL)");
+	}
 #endif
 #if defined(__ANDROID__) || defined(SDL_PLATFORM_IOS) || defined(__ORBIS__) || defined (__PROSPERO__) || \
     defined(SDL_PLATFORM_XBOXONE) || defined(SDL_PLATFORM_XBOXSERIES)
@@ -161,7 +198,7 @@ SDL3WindowForm::SDL3WindowForm(class tTJSNI_Window* win)
 	int width  = 1920;
 	int height = 1080; 
 	// 常にフルスクリーンの環境では、 SDL が返すウィンドウサイズは実
-	// フレームバッファ (PS5 なら 3840x2160) になる。 描画の基準面まで
+	// フレームバッファ (一部の家庭用機なら 3840x2160) になる。 描画の基準面まで
 	// それに合わせると、 1920x1080 で作った UI が実画面の中央に原寸で
 	// 出てしまう (Elements の overlay は縮小はしても拡大しないため)。
 	// 基準面はここで要求した論理サイズに固定し、 実サイズへの引き伸ばしは
@@ -183,6 +220,39 @@ SDL3WindowForm::SDL3WindowForm(class tTJSNI_Window* win)
 #endif
 	// ウィンドウ作成
 	mWindow = SDL_CreateWindow("", width, height, flags);
+#if defined(TVP_USE_OPENGL)
+	if (mWindow && (flags & SDL_WINDOW_OPENGL) && TVPIsBootTestStage("windowgl")) {
+		// GL 付きの生成だけ人工的に失敗させて、 下の「GL 無しで作り直し」を確かめる
+		SDL_DestroyWindow(mWindow);
+		mWindow = nullptr;
+		SDL_SetError("forced by -boottest=windowgl");
+	}
+	if (!mWindow && (flags & SDL_WINDOW_OPENGL)) {
+		// SDL_WINDOW_OPENGL を付けた SDL_CreateWindow は、 その場で GL/GLES の
+		// ライブラリを読みに行く。 そのため **GL をまったく使わない構成
+		// (drawdevice="sdl" = SDL_Renderer 経路) でも**、 GL を初期化できない
+		// 環境では窓すら作れずに起動できなくなる。
+		//   実例: Steam のオーバーレイ (gameoverlayrenderer64.dll) が注入されて
+		//   いる環境で "Could not initialize OpenGL / GLES library" となり、
+		//   「Steam から起動すると画面が出ない / 直接起動すると出る」になった。
+		// GL 無しでもう一度作る。 GL を使う DrawDevice はこの窓では使えなく
+		// なるが、 どのみち GL が初期化できないので失うものは無い。
+		const char *glErr = SDL_GetError();
+		TVPLOG_WARNING("SDL3WindowForm: CreateWindow with SDL_WINDOW_OPENGL failed ({}); "
+			"retrying without OpenGL", glErr ? glErr : "(no error)");
+		mWindow = SDL_CreateWindow("", width, height, flags & ~SDL_WINDOW_OPENGL);
+		if (mWindow) {
+			TVPLOG_WARNING("SDL3WindowForm: created without SDL_WINDOW_OPENGL "
+				"(GL-based draw devices are unavailable on this window)");
+		}
+	}
+#endif
+	if (mWindow && TVPIsBootTestStage("window")) {
+		// 人工的に失敗させて、 エラー表示の出かたを確かめる
+		SDL_DestroyWindow(mWindow);
+		mWindow = nullptr;
+		SDL_SetError("forced by -boottest=window");
+	}
 	ApplyAspectLock();   // 比率固定が先に設定されていれば反映
 	ApplyMaximizeBoxOption();
 	if (mWindow) {
@@ -197,19 +267,36 @@ SDL3WindowForm::SDL3WindowForm(class tTJSNI_Window* win)
 		// 一切発生せず、ゲーム側 (タイトル画面の名前入力等) のタイプ入力が
 		// 通らない)。
 		// ただしオンスクリーンキーボードを持つ環境では SDL_StartTextInput が
-		// キーボード UI を即座に出してしまう (NX/Ounce ではブロッキングの
-		// swkbd アプレット起動、Android ではソフトキーボード表示) ため、
+		// キーボード UI を即座に出してしまう (家庭用機ではブロッキングする
+		// 文字入力の画面、Android ではソフトキーボード表示) ため、
 		// 起動時のベースライン有効化は物理キーボード環境限定とする。
 		// これらの環境で物理キーボードが無い場合は Elements 側のフォーカス駆動
 		// (ElementsDialogManager::UpdateFocusDrivenTextInput) が
 		// テキスト欄に focus が入ったときにのみ開始する。
-		// なお NX では起動直後 (キーボードのポーリング前) はまだ
+		// なお家庭用機では起動直後 (キーボードのポーリング前) はまだ
 		// SDL_HasKeyboard() が false なので、 実際の有効化は後述の
 		// SDL_EVENT_KEYBOARD_ADDED 受信時に行われる。
 		TVPUpdateBaselineTextInput(mWindow, mImeMode);
 	} else {
 		const char *error = SDL_GetError();
 		TVPLOG_ERROR("SDL3WindowForm: Failed to create SDL Window: {}", error);
+
+		// ゲームの窓が 1 枚も作れないなら、 この先は何も表示できないし
+		// ゲームも成立しない。 利用者からは「起動しても何も出ない」としか
+		// 見えないので、 原因を画面に出してから終わる。
+		// (2 枚目以降の失敗はゲーム側で扱える余地があるのでここでは落とさない)
+		//   TTVPWindowForm の基底コンストラクタが自分を windows_ へ登録済みな
+		//   ので、 MainWindowForm() == this なら自分が 1 枚目 = ゲームの窓。
+		if (!Application || Application->MainWindowForm() == this) {
+			std::string detail;
+			detail += "SDL error: ";
+			detail += (error ? error : "(none)");
+			detail += "\n";
+			detail += "video: " + TVPDescribeVideoDrivers() + "\n";
+			detail += "overlays: " + TVPGetLoadedOverlayModules();
+			TVPAbortBoot("E-WINDOW-01", "SDL_CreateWindow failed", detail,
+				tTVPBootHint::Window);
+		}
 	}
 	mEnableTouch = checkTouchDevice();
 }
@@ -353,6 +440,7 @@ SDL3WindowForm::DestroyNativeWindow()
 			}
 			if (ctx && !survivor) {
 				SDL_GL_DestroyContext(ctx);
+				TVPGLSetShareGroup(TVPGLNewShareGroup());
 			} else {
 				shared_ctx = ctx;
 			}
@@ -457,7 +545,7 @@ int SDL3WindowForm::ToPixel(int pt) const
 //---------------------------------------------------------------------------
 // タッチ専用環境の自前タッチ→マウス変換 (2 本指タップ = 戻る)
 //---------------------------------------------------------------------------
-#if defined(SDL_PLATFORM_IOS)
+#if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_ANDROID)
 #define TVP_OWN_TOUCH_MOUSE 1
 #endif
 
@@ -501,6 +589,10 @@ void SDL3WindowForm::TouchMouseFlushPending()
 	if (!mTouchMouse.pending) return;
 	mTouchMouse.pending = false;
 	mTouchMouse.mouseDown = true;
+	// 押下の前にカーソルを指の位置へ動かす。 タッチはカーソルが飛び飛びに動くので、
+	// 移動を送らないと onMouseMove を見て出すもの (画面端に寄せると出るメニュー等) が
+	// タップでは反応しない。 SDL 標準の変換も押下前に移動を送っている
+	SendMouseMessage(AM_MOUSE_MOVE, 0, 0, (int)mTouchMouse.sx, (int)mTouchMouse.sy);
 	SendMouseMessage(AM_MOUSE_DOWN, mbLeft, 0, (int)mTouchMouse.sx, (int)mTouchMouse.sy);
 }
 
@@ -700,6 +792,18 @@ SDL3WindowForm::SetVisible(bool b)
 				if (!mStartupDisplayApplied) {
 					mStartupDisplayApplied = true;
 					TVPMoveWindowToStartupDisplay(mWindow);
+					// -fullscreen=yes: 最初に表示するウィンドウを全画面で出す
+					// (画面が固定の機器 / キオスク用コンポジタの下で動かす場合。
+					//  ゲーム側に全画面の設定が無くても画面いっぱいに出す)。
+					// 2 枚目以降のウィンドウには適用しない
+					static bool sStartupFullScreenApplied = false;
+					if (!sStartupFullScreenApplied) {
+						sStartupFullScreenApplied = true;
+						tTJSVariant val;
+						if (TVPGetCommandLine(TJS_W("-fullscreen"), &val) && ttstr(val) == TJS_W("yes")) {
+							SetFullScreenMode(true);
+						}
+					}
 				}
 				SDL_ShowWindow(mWindow);
 			} else {
@@ -801,6 +905,7 @@ SDL3WindowForm::ShowWindowAsModal()
 			if( modal_result_ != TVP_MODAL_NONE ) break;
 
 			app->AppIterate();
+			TVPPocketScreenIterate();
 			app->SendPadEvent();
 			if( !app->IsInBackground() ) app->RequestUpdate();
 			app->Dispatch();
@@ -1243,7 +1348,14 @@ SDL3WindowForm::BringToFront()
 void
 SDL3WindowForm::SetFullScreenMode(bool b)
 {
-	if (mWindow) SDL_SetWindowFullscreen(mWindow, b);
+	if (mWindow) {
+		SDL_SetWindowFullscreen(mWindow, b);
+		// Wayland などではフルスクリーンの切り替えが非同期で、コンポジタが応答するまで
+		// SDL_GetWindowFlags が古い値を返す。直後に GetFullScreenMode() を読むスクリプト
+		// (Window.fullScreen = false の直後に fullScreen を見る等) が食い違わないよう、
+		// 確定を待つ (同期的な環境ではすぐ戻る。待ちすぎたら SDL 側の既定タイムアウトで戻る)
+		SDL_SyncWindow(mWindow);
+	}
 	// フルスクリーン解除で SDL がウィンドウスタイルを復元し WS_MAXIMIZEBOX が
 	// 戻るため再適用 (非同期に復元される環境向けに LEAVE_FULLSCREEN でも呼ぶ)
 	if (!b) ApplyMaximizeBoxOption();
@@ -1360,7 +1472,7 @@ SDL3WindowForm::AppEvent(const SDL_Event& event)
 		case SDL_EVENT_KEYBOARD_ADDED:
 		case SDL_EVENT_KEYBOARD_REMOVED: {
 			// 物理キーボードの抜き差しでベースラインのテキスト入力を切り替える。
-			// (NX/PS5 は起動後に初めてキーボードが登録されるのでここが本番)
+			// (家庭用機は起動後に初めてキーボードが登録されるのでここが本番)
 			TVPUpdateBaselineTextInput(mWindow, mImeMode);
 			break;
 		}

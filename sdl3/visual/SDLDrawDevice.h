@@ -7,6 +7,7 @@
 #include "SDLTextureUpdateRect.h"
 #include "WindowForm.h"
 #include "SDLVideoPresenter.h"        // iTVPSDLVideoPresenter / iTVPSDLVideoPresenterHost
+#include "ScreenCover.h"              // iTVPScreenCoverDevice
 #ifdef KRKRZ_HAS_ELEMENTS
 #include "elements/DialogRenderer.h"   // iTVPDialogRendererHost
 #include <memory>
@@ -18,6 +19,7 @@ class tTVPSDLDialogRenderer;
 //---------------------------------------------------------------------------
 class tTVPSDLDrawDevice : public tTVPDrawDevice
 	, public iTVPSDLVideoPresenterHost   // overlay 動画を pull 型で受ける登録口
+	, public iTVPScreenCoverDevice       // 静止画のスクリーンカバー
 #ifdef KRKRZ_HAS_ELEMENTS
 	, public iTVPDialogRendererHost   // manager→DrawDevice: renderer 提供
 #endif
@@ -59,6 +61,10 @@ protected:
 	virtual void OnRendererDestroying() {}
 	//! Show() で画面の中身 (レイヤー画像) を描く。dst はレイヤー画像の描画先
 	virtual void RenderContent(SDL_Renderer *renderer, const SDL_FRect &dst);
+#ifdef KRKRZ_HAS_ELEMENTS
+	//! dialog renderer を差し替える (派生の DrawDevice が自分用のものを使うとき。ctor で呼ぶ)
+	void ReplaceDialogRenderer(tTVPSDLDialogRenderer *renderer);
+#endif
 
 	void InitRenderer(SDL_Window *sdl_wnd);
 	void DestroyRenderer();
@@ -147,6 +153,17 @@ protected:
 	// と mWallpaperGen を比較して遅延 (再)アップロードする。
 	SDL_Texture *mWallpaperTexture;
 	tjs_uint32 mWallpaperGen;
+
+	// スクリーンカバーの静止画 (Window.snapshotScreenCover)。SnapshotPass 中の Show は
+	// Elements の overlay まで描いたところで読み戻してここへ写し、present しない
+	SDL_Texture *mCoverSnapTex = nullptr;
+	bool SnapshotPass = false;
+	bool SnapshotOK = false;
+	void CaptureCoverSnapshot(SDL_Renderer *renderer);
+	void RenderScreenCover(SDL_Renderer *renderer);
+public:
+	bool CaptureScreenCoverSnapshot() override;
+protected:
 	int mWallpaperW, mWallpaperH;
 	void DrawViewportBackground(SDL_Renderer *renderer, int sw, int sh);
 

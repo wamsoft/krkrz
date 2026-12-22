@@ -265,7 +265,7 @@ void InitStorageSystem(const char *orgname, const char *appname,
                        iTVPStorageMedia2 *platform_media)
 {
     // プラットフォーム専用実装 (SDL3Application::CreateUserStorageMedia) が
-    // あればそちらを user:// として登録する (PS5 の専用セーブデータ管理等)
+    // あればそちらを user:// として登録する (家庭用機の専用セーブデータ管理等)
     if (platform_media) {
         UserStorage = platform_media;
         TVPRegisterStorageMedia(UserStorage);

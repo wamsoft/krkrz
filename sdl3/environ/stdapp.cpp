@@ -109,6 +109,8 @@ static bool HasInfoOnlyOption(const std::vector<tjs_string> &args)
 	for (size_t i = 1; i < args.size(); i++) {
 		const tjs_string &a = args[i];
 		if (a == TJS_W("-license") || a.rfind(TJS_W("-license="), 0) == 0) return true;
+		if (a == TJS_W("-printdatapath")) return true;
+		if (a == TJS_W("-about")) return true;
 	}
 	return false;
 }

@@ -14,6 +14,7 @@
 #include "GLVertexBufferObject.h"
 #include "GLEffect.h"
 #include "GLClip.h"
+#include "CanvasText.h"
 #include <vector>
 #include <memory>
 
@@ -89,6 +90,9 @@ class tTJSNI_Canvas : public tTJSNativeInstance
 	class tTJSNI_ShaderProgram* TransitionCrossfadeShaderInstance = nullptr;
 	tTJSVariant TransitionUniversalShaderObject;
 	class tTJSNI_ShaderProgram* TransitionUniversalShaderInstance = nullptr;
+
+	// drawText の文字のテクスチャ (同じフォント・文字列・色なら使い回す。初回の drawText で作る)
+	std::unique_ptr<tTVPCanvasTextCache<class tTJSNI_Texture> > TextCache;
 public:
 	void SetRenderTargetObject( const tTJSVariant & val );
 	const tTJSVariant& GetRenderTargetObject() const { return RenterTaretObject; }
@@ -158,6 +162,11 @@ public:
 
 	void BeginDrawing();
 	void EndDrawing();
+
+	// 2D メッシュの描画 (TVPGpuDrawMesh2D、GLMesh2D.cpp) の描画先を詰める。描画中でなければ false
+	bool BuildMesh2DTarget( struct tTVPGLMesh2DTarget& target );
+	// GL を直接使う描画のあとで Canvas の GL の状態 (合成・矩形クリップ・カリング) を戻す
+	void RestoreGLStateAfterExternal();
 
 	// method
 	void Capture( class tTJSNI_Bitmap* bmp, int x, int y, int w, int h);
@@ -241,4 +250,9 @@ protected:
 };
 
 extern tTJSNativeClass * TVPCreateNativeClass_Canvas();
+
+// いちばん内側で描画中の Canvas (onDraw の中で GLCompositor.capture など入れ子になる)。無ければ nullptr
+tTJSNI_Canvas* TVPGLGetDrawingCanvas();
+// いずれかの Canvas が描画中か (= GL のコンテキストが有効)
+inline bool TVPGLCanvasIsDrawing() { return TVPGLGetDrawingCanvas() != nullptr; }
 #endif

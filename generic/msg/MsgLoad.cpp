@@ -484,6 +484,13 @@ enum {
 	NUM_TVP_LICENSE_LIST_HEADER,
 	NUM_TVP_LICENSE_LIST_FOOTER,
 	NUM_TVP_LICENSE_NOT_FOUND,
+	NUM_TVP_BOOT_FAILED_TITLE,
+	NUM_TVP_BOOT_FAILED_LEAD,
+	NUM_TVP_BOOT_FAILED_CODE,
+	NUM_TVP_BOOT_FAILED_REPORT,
+	NUM_TVP_BOOT_HINT_SDLINIT,
+	NUM_TVP_BOOT_HINT_WINDOW,
+	NUM_TVP_BOOT_HINT_RENDERER,
 	NUM_MESSAGE_MAX
 };
 void TVPLoadMessage( picojson::array &array ) {
@@ -965,5 +972,12 @@ void TVPLoadMessage( picojson::array &array ) {
 	TVPLicenseListHeader.AssignMessage( conv(array[NUM_TVP_LICENSE_LIST_HEADER].get<std::string>()).c_str() );
 	TVPLicenseListFooter.AssignMessage( conv(array[NUM_TVP_LICENSE_LIST_FOOTER].get<std::string>()).c_str() );
 	TVPLicenseNotFound.AssignMessage( conv(array[NUM_TVP_LICENSE_NOT_FOUND].get<std::string>()).c_str() );
+	TVPBootFailedTitle.AssignMessage( conv(array[NUM_TVP_BOOT_FAILED_TITLE].get<std::string>()).c_str() );
+	TVPBootFailedLead.AssignMessage( conv(array[NUM_TVP_BOOT_FAILED_LEAD].get<std::string>()).c_str() );
+	TVPBootFailedCode.AssignMessage( conv(array[NUM_TVP_BOOT_FAILED_CODE].get<std::string>()).c_str() );
+	TVPBootFailedReport.AssignMessage( conv(array[NUM_TVP_BOOT_FAILED_REPORT].get<std::string>()).c_str() );
+	TVPBootHintSDLInit.AssignMessage( conv(array[NUM_TVP_BOOT_HINT_SDLINIT].get<std::string>()).c_str() );
+	TVPBootHintWindow.AssignMessage( conv(array[NUM_TVP_BOOT_HINT_WINDOW].get<std::string>()).c_str() );
+	TVPBootHintRenderer.AssignMessage( conv(array[NUM_TVP_BOOT_HINT_RENDERER].get<std::string>()).c_str() );
 
 }

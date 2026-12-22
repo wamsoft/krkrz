@@ -4,7 +4,7 @@
 // KRKRZ_ENABLE_ALLOC_STATS=ON 時: TVPPooledAllocator (TLSF) を返す
 // KRKRZ_ENABLE_ALLOC_STATS=OFF 時: nullptr を返す (stats 無効化)
 //
-// プラットフォーム固有の allocator を使いたい場合 (例: PS5 の Direct Memory)、
+// プラットフォーム固有の allocator を使いたい場合 (例: 家庭用機の専用メモリ)、
 // Application サブクラスで CreateKrkrzAllocator() をオーバーライドすること。
 
 #include "tjsCommHead.h"

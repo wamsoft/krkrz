@@ -22,7 +22,9 @@
 | GDI システムフォント抽出 (WINVER) | `win32/visual/GlyphwareGDIFont.cpp` (`GetFontData` スナップショット / `@gdi:` キー) |
 | プラグイン公開 (tp_stub) | `common/visual/FontServiceIntf.{h,cpp}` |
 | TJS 検索/登録 API | `common/visual/LayerIntf.cpp` (`Font.queryFonts` / `getFontInfo` / `registerFontFile`) |
-| ThorVG (Elements / layerExVector) 連携 | `common/visual/elements/GlyphwareTvgBridge.cpp` + thorvg フォーク `src/loaders/gw/` |
+| Elements のフォント登録・文字の配置・寸法 | `common/visual/elements/GlyphwareElementsFonts.cpp` |
+| Elements の文字の描画 (グリフ画像) | `common/visual/elements/GlyphwareTextBackend.cpp` |
+| ThorVG (layerExVector) 連携 | `common/visual/elements/GlyphwareTvgBridge.cpp` + thorvg フォーク `src/loaders/gw/` |
 
 ## 共有オンメモリ・フォントストリーム (FontStream)
 
@@ -51,6 +53,19 @@
 - `LazyFontStorageAll` は erase されない永続版で、glyphware 側の名前解決
   (`GetLazyFontStorage`) が使う。`Font.addFont`/`registerFontFile` の実行時
   登録も name→storage をここへ記録する。
+- どちらのテーブルも値は **(storage, 書体番号)** (`LazyFontSource`)。`.ttc` は 1 ファイルに
+  複数の family が入る (例: meiryo.ttc の 0 = Meiryo、2 = Meiryo UI) ので、storage だけでは
+  書体が決まらない。`GetLazyFontStorage` の第 3 引数 → `TVPGlyphwareResolveFontKey` の
+  `faceIndex` → `TVPGlyphwareEntryForKey(key, faceIndex)` と渡す。**キーだけ渡すと先頭の
+  書体が開く**。レジストリの重複排除も (キー, 書体番号) 単位。
+  - 番号の出どころ: OS のフォント一覧 / `fonts.json` の `faceIndex` / FreeType が
+    読み込んだときの番号 (`TVPGetFreeTypeFaceIndex`)。指定なしは -1 で、先頭の書体として扱う。
+  - classic FreeType はファイル内の全書体を名前で登録して引くので、番号は基本的に不要。
+    登録名がファイル内の face 名と違う場合 (OS の地域名「メイリオ」等) だけ、
+    `EnsureLazyFontLoaded` が番号の書体に登録名を別名として付ける
+    (`TVPAddFreeTypeFaceAlias`)。番号の指定が無い登録では付けない。
+  - `TVPFontResolveKey` (プラグイン向け) が返すのは storage だけで番号は含まない。`.ttc` の
+    2 番目以降を開くには、キーではなく名前を `TVPFontAcquireFace` に渡す。
 - **スキーマ**: `file` 必須、他は任意 (`family`/`subfamily`/`fullName`/
   `postScriptName`/`weight`/`width`/`italic`/`faceIndex`/`languages`/
   `aliases`/`scripts`/`ranges`/`flags`= `emoji`|`color`|`monospace`)。
@@ -287,36 +302,42 @@ glyphware 無効ビルド (`KRKRZ_USE_GLYPHWARE=OFF`) ではバイト供給/名�
   して BGRA 縮小経路に乗せる (`FreeType.cpp` LoadGlyphSlotFromCharcode)。
   遅延ロードされた Noto Color Emoji は `Font.getList` に載るため、列挙名を
   そのまま face に設定するケースは普通に起こる。
-- drawText の baseline (ascent) は FreeType 経路 (`Font.rasterizer=0`) と
-  glyphware 経路で「`ascender × ppem / unitsPerEm` の切り捨て」に統一している。
-  FreeType が `size->metrics.ascender` に格納する値は FT_PIX_CEIL (切り上げ)
-  済みなのでそのまま使ってはいけない (最大 1px 下にずれる)。glyphware の
-  `LineMetrics` は丸め前素材として `ascenderUnits` / `ppemY` を公開し、
-  `GlyphwareFontRasterizer::ApplyFont` がこれで ascent を再計算する。
+- drawText の baseline (ascent) の決め方は上の ascent の節のとおりで、FreeType 経路
+  (`Font.rasterizer=0`) と glyphware 経路は同じ式 (OS/2 の `sTypoAscender` を四捨五入)。
 - 検索対象は「fonts.json 宣言 + 実行時登録 + 使用済みキー」。システム
   フォント全列挙 (allowSystem) は未対応 (将来拡張)。
 - **生成フロー**: エクスポートは `FontServiceIntf.h` の `TJS_EXP_FUNC_DEF` と
   `/*[*/ ... /*]*/` マーカーから `common/base/gen_tpstub.py` が生成
   (`FuncStubs.cpp` / `tp_stub/tp_stub.{h,cpp}` → plugins/tp_stub へコピー)。
 
-## ThorVG "gw" テキストローダ連携 (Elements / layerExVector)
+## Elements の文字
+
+Elements の文字は glyphware を直接呼んで描く。描き方の全体は [ElementsVectorRendering.md](ElementsVectorRendering.md)。
+
+- `GlyphwareElementsFonts.cpp` が elements の `font_backend` / `glyph_layout_backend` を差し込み、フォント登録・
+  文字の配置・埋め込みのファミリ名・寸法 (`measure_text` / `measure_font`) を glyphware で受け持つ。寸法は
+  ピクセルサイズ = unitsPerEm に固定してフォント単位で取る
+- `GlyphwareTextBackend.cpp` が文字の描き手 (`text_backend`)。グリフ画像のキャッシュと、文字列ごとに合成した
+  画像のキャッシュを持つ
+- **フォント登録はホストキー渡し (ゼロコピー)**: Elements は `register_font(key)` に Storages のキーを渡し、
+  glyphware レジストリの共有 Face (FontStream 共有バッファ) を使う。WINVER 埋め込みフォントも `resource://`
+  キーで登録され、本体 drawText と 1 バッファ共有になる
+
+## ThorVG "gw" テキストローダ連携 (layerExVector)
 
 ThorVG フォーク (wtnbgo/thorvg) の **gw ローダ (`TVG_LOADER_GW`)** は、
 フォント/メトリクス/シェイピング/アウトラインをホスト注入の `TvgGwBridge`
-(`inc/thorvg_gw_bridge.h`) から供給する。krkrz は `KRKRZ_USE_GLYPHWARE` 時に
-gw ローダを選択し、`GlyphwareTvgBridge.cpp` が glyphware で全 I/F を提供する。
-これで Elements / layerExVector のテキストが本体と同じフォントエンジンで
-描画され、thorvg 内蔵 FT/HB スタック (と harfbuzz FetchContent) が不要になる。
+(`inc/thorvg_gw_bridge.h`) から供給する。本体の `GlyphwareTvgBridge.cpp` が
+glyphware で全 I/F を提供し (`TVPGetFontTvgBridge()`)、 thorvg を持つプラグイン
+(layerExVector) の文字が本体と同じフォントエンジンで描画される。
+`KRKRZ_ELEMENTS_THORVG=ON` のビルドで `-elementstext=thorvg` を指定したときは、
+Elements の文字も このブリッジを通る。
 
 - レイアウト/折返し/整列は FT ローダと同一ロジック (フォーク内で並置維持。
   レイアウト修正は ft/gw 両ローダへ適用する規約)。
-- Elements の計測系 (`glyph_layout`) も GW ビルドでは同ブリッジ実装
-  (`elements/lib/src/support/glyph_layout_gw.cpp`) に切り替わる。
-- **フォント登録はホストキー渡し (ゼロコピー)**: Elements は
-  `tvg::Text::load(storageKey)` / `register_font(key)` で登録し、ブリッジ
-  `openFaceByKey` が glyphware レジストリの共有 Face (FontStream 共有バッファ)
-  を返す。WINVER 埋め込みフォントも `resource://` キーで登録され、本体
-  drawText と 1 バッファ共有になる (elements_gallery 実測で約 7MB 削減)。
+- elements ライブラリ単体の GW ビルドでは、計測系 (`glyph_layout`) が同ブリッジ実装
+  (`elements/lib/src/support/glyph_layout_gw.cpp`) になる。
+- ブリッジの `openFaceByKey` はホストキーから glyphware レジストリの共有 Face を返す。
   キー共有 face は他消費者がサイズを変えるため、ブリッジの
   shapeRun/glyphAdvance は pixel size=unitsPerEm を毎回張り直す
   (フォントユニット出力の前提維持)。
@@ -586,8 +607,7 @@ GDI ラスタライザ (WINVER 既定) と旧 FreeType ラスタライザ (非 W
 - **exe 埋め込み (resource/)**: 既定は英字 (Roboto) + アイコン (elements_basic)
   だけ。Roboto は U+FFFD を持つので、どのフォントにも無い文字の代替表示にも使う。
 - **`KRKRZ_EMBED_BUNDLED_FONTS` (既定 OFF)**: ON で日本語 (Noto Sans JP 4.3MB) と
-  モノクロ絵文字 (Noto Emoji 1.9MB) も埋め込む (exe +6.5MB)。以前は ON が既定
-  だったが、exe の大半をフォントが占めていたので既定を外した。任意ファイルは
+  モノクロ絵文字 (Noto Emoji 1.9MB) も埋め込む (exe +6.5MB)。任意ファイルは
   `-DKRKRZ_RESOURCE_EXCLUDE="名前;名前"`。
 - **data/ 外だし (fonts.json)**: 日本語・絵文字・カラー絵文字 (Noto Color Emoji)
   など。コアデモ (`data/fonts/`) は Noto Sans JP / Noto Emoji もここに置いている。
@@ -602,15 +622,20 @@ GDI ラスタライザ (WINVER 既定) と旧 FreeType ラスタライザ (非 W
   `GetFontData` から読む (`TVPGlyphwareResolveFontKey`)。
 - **SDL 版ほか** (`generic/environ/SystemFontList.cpp`): `FontSystem::InitDefaultFont`
   (= `TVPInializeFontRasterizers` で FontSystem を作った直後) に OS のフォント一覧から
-  **family 名 → ファイルパスだけ**を `RegisterLazyFont` で遅延テーブルへ入れる。
+  **family 名 → (ファイルパス, 書体番号) だけ**を `RegisterLazyFont` で遅延テーブルへ入れる。
   ファイルは開かない (初回使用時に `EnsureLazyFontLoaded`)。既に同名が登録済み
   (同梱 / fonts.json / 実行時登録) なら上書きしない。
   - Windows: DirectWrite (`dwrite.dll` を実行時に引く。リンク依存なし)。
-    システムコレクションの各 family の Regular 相当 1 本のファイルパスを、
+    システムコレクションの各 family の Regular 相当 1 本のファイルパスと書体番号
+    (`IDWriteFontFace::GetIndex`) を、
     地域名 (メイリオ等) を含む全 family 名で登録する。
   - Linux: fontconfig (`libfontconfig.so.1` を dlopen。無ければ何もしない)。
-    `FcFontList` の scalable なものだけ。
-  - macOS / Android: 未対応 (TODO.md)。
+    `FcFontList` の scalable なものだけ。書体番号は `index` の下位 16 ビット
+    (上位 16 ビットは可変フォントの named instance 番号なので使わない)。
+  - macOS: CoreText (`SystemFontListMac.cpp`)。family ごとに太さ・幅・傾きが標準にいちばん近い書体を 1 本選び、
+    OS の表示言語での名前 (日本語の OS なら ヒラギノ角ゴシック 等) も登録する。書体番号は CoreText から取れないので、.ttc の name テーブルを読み
+    PostScript 名で突き合わせる。名前が `.` で始まる OS 内部用の書体は登録しない。
+  - iOS / Android: 未対応 (TODO.md)。
   - `-systemfont=no` で無効。
 - classic FreeType は face を「family style」で登録するため、Regular の face には
   family 名だけの別名も付ける (`FreeType.cpp` `TVPLoadFont`)。OS の "Meiryo" が
@@ -654,11 +679,11 @@ MS Gothic → Hiragino → IPA / VL / Takao → Noto Sans CJK JP / Noto Sans JP 
 
 | 経路 | 実装 |
 |---|---|
-| drawShapedText 系 / Elements の計測 (glyphware `layoutLine`) | `src/Replacement.cpp` `shapeReplacement`。未収録の span を元の文字数ぶんの代替文字で shape し、cluster を元テキストのバイト位置へ戻す (折り返し・文字送りの単位は変わらない) |
+| drawShapedText 系 / Elements の計測と描画 (glyphware `layoutLine`) | `src/Replacement.cpp` `shapeReplacement`。未収録の span を元の文字数ぶんの代替文字で shape し、cluster を元テキストのバイト位置へ戻す (折り返し・文字送りの単位は変わらない) |
 | 縦組み (`itemizeVertical`) | 同上。行メトリクスも代替文字を持つ face で取る |
 | drawText (glyphware ラスタライザ) | `GlyphwareFontRasterizer::ResolveGlyph` |
 | drawText (旧 FreeType ラスタライザ) | `FreeTypeFontRasterizer::GetTextExtent` / `GetBitmap` (既定文字の前に試す) |
-| Elements の描画 (ThorVG gw ローダ) | `tvgGwLoader.cpp` `shapeLineToGlyphs` / `metrics`。**ThorVG は elements 配下と layerExVector 配下の 2 コピーがあり、ビルドで使われるのは layerExVector 側** (同じ修正を両方に入れる) |
+| layerExVector の文字 (ThorVG gw ローダ) | `tvgGwLoader.cpp` `shapeLineToGlyphs` / `metrics`。**ThorVG は elements 配下と layerExVector 配下の 2 コピーがあり、既定のビルドで使われるのは layerExVector 側** (同じ修正を両方に入れる) |
 | GDI ラスタライザ | 対象外 (GDI の代替表示のまま) |
 
 ## Elements のテーマフォントとエンジン既定フォント

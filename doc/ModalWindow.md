@@ -75,8 +75,7 @@ SDL は「閉じる要求が来たとき、**親を持たない可視ウィン�
   組み合わせへ写像し、値そのものは保持して返す。
 - `setZoom` は generic 側 (`TTVPWindowForm::SetZoom`) に実装した。 「レイヤ
   サイズ×倍率」をウィンドウの内側サイズにし、実際の拡縮は viewport の
-  フィット計算 (`CalcDestRect`) に任せる。 **WINVER は DestRect にしか倍率を
-  使わないため windowed では見た目が変わらない** (差異は `TODO.md` に記録)。
+  フィット計算 (`CalcDestRect`) に任せる。 WINVER も同じ ([WindowGeometry.md](WindowGeometry.md))。
 
 ### b. ⚠ サブウィンドウを閉じるとメイン画面が更新されなくなる
 

@@ -1,0 +1,117 @@
+﻿// プラグインへ GPU を渡す口 (GpuPluginIntf.h) の試験。GPU モードの本体で実行する:
+//   krkrz64.exe src/core/tests/gpuplugin/data
+// 結果は "OK : ..." / "FAIL : ..." の行でログに出し、最後に "@gputest done fails=N" を出して終了する。
+// gputest.dll は緑 (手前) → 赤 (奥) の順に三角形を描く。深度テストが効いていれば中央は緑。
+
+var fails = 0;
+function check(name, cond, detail = "")
+{
+	Debug.message((cond ? "OK : " : "FAIL : ") + name + (detail != "" ? " (" + detail + ")" : ""));
+	if (!cond) fails++;
+}
+function hex(v) { return "rgb=" + (string)(v & 0xffffff); }
+function rgb(layer, x, y) { return layer.getMainPixel(x, y) & 0xffffff; }
+
+// 三角形の絵を確かめる (NDC の +y が描画先の上 = 行 0 側、という SDL_GPU の向き)
+function checkPicture(name, layer)
+{
+	var c = rgb(layer, 128, 128);    // 両方の内側 → 手前の緑
+	var red = rgb(layer, 128, 225);  // 赤だけの内側 (下寄り)
+	var top = rgb(layer, 40, 30);    // どちらの外 (上寄りの左。赤の頂点の脇)
+	var bg = rgb(layer, 4, 4);       // 背景
+	check(name + ": center is green (depth test)", c == 0x00ff00, hex(c));
+	check(name + ": red-only area is red", red == 0xff0000, hex(red));
+	check(name + ": outside is background", bg == 0x000000 && top == 0x000000, hex(bg) + " " + hex(top));
+}
+
+try {
+	Plugins.link("gputest.dll");
+	Debug.message("@gputest " + GpuPluginTest.info());
+
+	var win = new Window();
+	win.setInnerSize(256, 256);
+	var base = new Layer(win, null);
+	base.setSize(256, 256);
+	win.add(base);
+	win.visible = true;
+
+	var info = GpuPluginTest.info();
+	check("device is available", info.indexOf("device=1") == 0, info);
+	check("host api table (TVPGpuGetHostApi)", info.indexOf("hostapi=1") >= 0, info);
+
+	var comp = new GLCompositor(win);
+	comp.setScreenSize(256, 256);
+
+	// 1. GLCompositor.capture の中で、今の描画先 (TVPGpuGetCurrentTarget) へ描く
+	var l1 = new Layer(win, base);
+	l1.setSize(256, 256);
+	comp.capture(l1, function(w, h, p) { global.r1 = GpuPluginTest.drawCurrent(); }, void, 0xff000000);
+	check("drawCurrent returned true", global.r1);
+	checkPicture("current target", l1);
+
+	// 2. Offscreen (TVPGpuGetTextureInfo) へ描き、借りたあとに本体の Canvas で描き足す
+	//    (返したあとの Canvas の描画が、描画先を読み直して続くこと)
+	// (コールバックの中から見えるよう、受け渡しは global のメンバで行う)
+	global.off = new Offscreen(256, 256);
+	var l2 = new Layer(win, base);
+	l2.setSize(256, 256);
+	comp.capture(l2, function(w, h, p) {
+		var cv = this.canvas;
+		cv.renderTarget = global.off;
+		cv.clear(0xff000000);
+		global.r2 = GpuPluginTest.drawTo(global.off);
+		cv.renderTarget = void;
+		cv.drawTexture(global.off);
+	}, void, 0xff0000ff);
+	check("drawTo(Offscreen) returned true", global.r2);
+	checkPicture("offscreen", l2);
+
+	// 3. 借りている間に本体の Canvas を呼ぶと例外になり、返したあとは普通に使えること
+	var l3 = new Layer(win, base);
+	l3.setSize(16, 16);
+	// (無名関数からは外側の local 変数が見えないので、Canvas は global 経由で渡す)
+	comp.capture(l3, function(w, h, p) {
+		global.misuseCanvas = this.canvas;
+		global.thrown = GpuPluginTest.misuse(function() { global.misuseCanvas.clear(0xffffffff); });
+		this.canvas.clear(0xff00ff00);
+	}, void, 0xff000000);
+	check("engine call while lent throws", global.thrown);
+	check("engine draws again after return", rgb(l3, 8, 8) == 0x00ff00, hex(rgb(l3, 8, 8)));
+
+	// 4. TVPGpuDrawMesh2D (本体が代わりに描く 2D メッシュ)
+	global.meshLayers = [];
+	for (var k = 0; k < 5; k++) {
+		var ml = new Layer(win, base);
+		ml.setSize(256, 256);
+		global.meshKind = k;
+		comp.capture(ml, function(w, h, p) { global.meshResult = GpuPluginTest.mesh2d(global.meshKind); }, void, 0xff000000);
+		check("mesh2d(" + k + ") returned true", global.meshResult);
+		global.meshLayers.add(ml);
+	}
+	var m;
+	// 0: テクスチャ (左 赤 / 右 青 α0.5) を行列で 2 倍
+	m = global.meshLayers[0];
+	check("mesh2d texture: left red", rgb(m, 60, 128) == 0xff0000, hex(rgb(m, 60, 128)));
+	{ var b = rgb(m, 200, 128); check("mesh2d texture: right half-blue", (b & 0xffff00) == 0 && (b & 0xff) >= 0x7c && (b & 0xff) <= 0x84, hex(b)); }
+	// 1: 内側のマスク
+	m = global.meshLayers[1];
+	check("mesh2d inner mask: inside green", rgb(m, 128, 128) == 0x00ff00, hex(rgb(m, 128, 128)));
+	check("mesh2d inner mask: outside red", rgb(m, 20, 20) == 0xff0000, hex(rgb(m, 20, 20)));
+	// 2: 外側のマスク
+	m = global.meshLayers[2];
+	check("mesh2d outer mask: inside red", rgb(m, 128, 128) == 0xff0000, hex(rgb(m, 128, 128)));
+	check("mesh2d outer mask: outside green", rgb(m, 20, 20) == 0x00ff00, hex(rgb(m, 20, 20)));
+	// 3: クリップ
+	m = global.meshLayers[3];
+	check("mesh2d clip: inside green", rgb(m, 100, 100) == 0x00ff00, hex(rgb(m, 100, 100)));
+	check("mesh2d clip: outside black", rgb(m, 200, 200) == 0x000000 && rgb(m, 200, 40) == 0x000000, hex(rgb(m, 200, 200)));
+	// 4: 加算 + 頂点色 2 倍 / 色フィルタ
+	m = global.meshLayers[4];
+	{ var a = rgb(m, 60, 128); check("mesh2d add x2: red 128 over blue", ((a >> 16) & 0xff) >= 0x7e && ((a >> 16) & 0xff) <= 0x82 && (a & 0xff) == 0xff, hex(a)); }
+	check("mesh2d filter: white", rgb(m, 200, 128) == 0xffffff, hex(rgb(m, 200, 128)));
+} catch (e) {
+	Debug.message("FAIL : exception " + e.message);
+	fails++;
+}
+Debug.message("@gputest done fails=" + fails);
+System.exit(fails);

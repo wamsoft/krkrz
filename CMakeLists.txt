@@ -11,7 +11,7 @@ add_link_options("$<$<AND:$<C_COMPILER_ID:MSVC>,$<COMPILE_LANGUAGE:C,CXX>>:/DEBU
 
 
 set(PROJECT_NAME krkrz)
-set(PROJECT_VERSION 2.6.5)
+set(PROJECT_VERSION 2.7.0)
 
 # ----------------------------------------------------
 # vcpkg マニフェスト統合
@@ -25,6 +25,8 @@ set(PROJECT_VERSION 2.6.5)
 # で指定する。各フォルダ直下の vcpkg.json が拾われる。
 # ----------------------------------------------------
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MergeVcpkgManifest.cmake)
+# MSVC の /showIncludes を英語に固定 (project() より前に include する。詳細はファイル先頭)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MsvcEnglishOutput.cmake)
 
 set(KRKRZ_VCPKG_EXTRA_MANIFESTS "" CACHE STRING
     "Additional directories whose vcpkg.json should be merged into the build manifest")
@@ -82,6 +84,22 @@ set(VCPKG_MANIFEST_DIR "${CMAKE_BINARY_DIR}" CACHE PATH
     "vcpkg manifest directory (merged manifest written by krkrz_merge_vcpkg_manifest)" FORCE)
 
 project(${PROJECT_NAME} VERSION ${PROJECT_VERSION})
+krkrz_msvc_english_output()
+
+# Linux (gcc): 例外の巻き戻し処理 (libgcc の unwinder) を共有の libgcc_s.so.1 に一本化する。
+# 基準環境の gcc (sniper SDK の gcc-14) は libstdc++ / libgcc を既定で静的リンクするので、
+# exe と各プラグインがそれぞれ unwinder の複製を持つ。 プラグインの中で投げられた例外
+# (本体の TVPThrowExceptionMessage がプラグインのフレームを越えて戻る場合も含む) では、
+# exe の unwinder がプラグインの personality を呼び、 それがプラグイン側の複製の
+# _Unwind_SetGR で exe 側のコンテキストを触って abort していた。
+# libgcc_s.so.1 はどの glibc 環境 (Steam ランタイム含む) にもあり、 libstdc++ は静的のまま
+# なので GLIBCXX への依存は増えない。 プラグインにも同じ指定が要る (tp_stub/krkrz.cmake)。
+# この gcc は -shared-libgcc を無視する (libgcc を常に静的に使う specs) ので、
+# libgcc_s.so.1 を直接リンクして _Unwind_* をそちらから解決させる (libgcc.a の複製は
+# 未解決のものが無くなるので取り込まれない)。
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+	add_link_options("SHELL:-Wl,--push-state,--no-as-needed -l:libgcc_s.so.1 -Wl,--pop-state")
+endif()
 
 option(MASTER "build master version" OFF)
 
@@ -89,10 +107,18 @@ option(KRKRZ_USE_SJIS "use sjis" OFF)
 option(KRKRZ_USE_OPENGL "use opengl" ON)
 # Canvas 系クラス (Canvas / Texture / Offscreen / ShaderProgram / VertexBuffer /
 # VertexBinder) を SDL_GPU で実装する。OpenGL 版とは排他、SDL ビルドのみ。
-# シェーダーは事前変換 (common/visual/gpu/gpushaderc.py)。設計は doc/CanvasGPU.md。
+# シェーダーは事前変換 (kzgpu の tools/gpushaderc.py)。設計は doc/CanvasGPU.md。
 option(KRKRZ_CANVAS_GPU "Canvas classes on SDL_GPU (exclusive with KRKRZ_USE_OPENGL)" OFF)
 if (KRKRZ_CANVAS_GPU AND KRKRZ_USE_OPENGL)
 	message(FATAL_ERROR "KRKRZ_CANVAS_GPU and KRKRZ_USE_OPENGL cannot be enabled together")
+endif()
+# SDL_GPU 共通部 kzgpu (デバイス抽象・シェーダーパック・組み込みシェーダー・gpushaderc.py・
+# 2D メッシュ・プラグイン向けの純 C 関数表)。吉里吉里Z の GPU モードから切り出したもので、
+# ほかの SDL_GPU 系エンジンと共有する。GPU モードのときだけ要る。
+# 既定は submodule external/kzgpu (wamsoft/kzgpu)。手元の checkout を使うなら KRKRZ_KZGPU_DIR で指す。
+set(KRKRZ_KZGPU_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/kzgpu" CACHE PATH "kzgpu (SDL_GPU common library) source folder")
+if (KRKRZ_CANVAS_GPU AND NOT EXISTS "${KRKRZ_KZGPU_DIR}/include/kzgpu/GpuDevice.h")
+	message(FATAL_ERROR "KRKRZ_CANVAS_GPU needs kzgpu: not found at ${KRKRZ_KZGPU_DIR} (run \"git submodule update --init external/kzgpu\" or set KRKRZ_KZGPU_DIR)")
 endif()
 # wasm: リソースを wasm 本体へ埋め込む (ON) か、外部 (MEMFS /resource へ preload
 # し file://./resource/ で読む, OFF) か。OFF だと wasm がリソース非依存になり
@@ -101,19 +127,13 @@ option(KRKRZ_EMSCRIPTEN_EMBED_RESOURCE "embed resource into wasm (OFF=external M
 set(KRKRZ_VARIANT "SDL" CACHE STRING "Build variant: SDL (default), WIN (Windows native), LIB (static library)")
 option(KRKRZ_BUILD_TESTS "build SIMD parity tests" ON)
 
-# Elements (汎用ダイアログ機構 / -userconf UI) を組み込むかどうか。
-# SDL build でのみ意味があり、 OFF にすると:
-#   - external/elements を add_subdirectory しない
-#     (cycfi::elements / thorvg / elements_modal が要らなくなる。 elements_modal は
-#      elements リポ配下 external/elements/external/elements_modal でビルドされる)
-#   - common/visual/elements/* と sdl3/visual/SDL{Dialog,Elements*}.cpp /
-#     common/visual/opengl/OGLDialogRenderer.cpp が build から外れる
-#   - KRKRZ_HAS_ELEMENTS マクロが立たないので、 DrawDevice / Window / TJS の
-#     dialog overlay / 入力転送 / `Dialog` ネイティブクラス / `-userconf` UI 経路が
-#     #ifdef で全部 stub 化される
-# WIN / LIB バリアントには元から Elements は組み込まれていないので、 この
-# オプションは事実上 SDL ビルド専用の knob。
-option(KRKRZ_USE_ELEMENTS "embed Elements dialog UI (cycfi::elements + thorvg + elements_modal, SDL build only)" ON)
+# Elements (汎用ダイアログ機構) を組み込むかどうか。
+# OFF にすると external/elements を add_subdirectory せず (cycfi::elements と
+# elements_modal が要らなくなる)、 common/visual/elements/* と各描画デバイスの
+# DialogRenderer が build から外れる。 KRKRZ_HAS_ELEMENTS マクロが立たないので、
+# ダイアログの overlay / 入力転送 / `ElementsDialog` クラスは #ifdef で外れる。
+# 設定画面 (-userconf) は Elements を使わないので影響しない (KRKRZ_USERCONF)。
+option(KRKRZ_USE_ELEMENTS "embed Elements dialog UI (cycfi::elements + elements_modal)" ON)
 
 # picojson の INT64 サポートを exe 全体で統一する。
 # picojson はヘッダオンリーで value のメソッドが inline (COMDAT) 統合されるため、
@@ -121,7 +141,7 @@ option(KRKRZ_USE_ELEMENTS "embed Elements dialog UI (cycfi::elements + thorvg + 
 # 型 enum の値が 1 ずれる (object=5↔6 等) ので、 リンカがどちらの実装を採用するか
 # (= リンク順) 次第で get<>()/to_str() が type mismatch assert
 # (throw runtime_error) を起こす。 従来は tjsDebuggerCore.h / DAPServer.h /
-# FontSystem.cpp だけが TU ローカルに define しており、 NX リンクで実際に発火した。
+# FontSystem.cpp だけが TU ローカルに define しており、 家庭用機リンクで実際に発火した。
 # ディレクトリスコープで定義して elements_modal (add_subdirectory) 含む全 TU に適用する。
 add_compile_definitions(PICOJSON_USE_INT64)
 
@@ -131,7 +151,10 @@ add_compile_definitions(PICOJSON_USE_INT64)
 # 決めておけばそれに従う
 if(DEFINED KRKRZ_DESKTOP)
 	# 外枠指定のまま
-elseif(WIN32 OR (APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS") OR (UNIX AND NOT ANDROID AND NOT EMSCRIPTEN))
+elseif(ANDROID OR EMSCRIPTEN OR CMAKE_SYSTEM_NAME MATCHES "^(iOS|tvOS|visionOS|watchOS)$")
+	# iOS なども UNIX が真になるので、 デスクトップの判定より先に除く
+	set(KRKRZ_DESKTOP OFF)
+elseif(WIN32 OR UNIX)
 	set(KRKRZ_DESKTOP ON)
 else()
 	set(KRKRZ_DESKTOP OFF)
@@ -143,9 +166,12 @@ if(KRKRZ_DESKTOP)
 	add_compile_definitions(KRKRZ_DESKTOP=1)
 endif()
 
-# エンジン設定 (-userconf) の設定画面をブラウザで開く (appserve。doc/UserConfig.md)。
+# エンジン設定 (-userconf) とバージョン情報 (-about) の画面を本体の窓に出す
+# (PocketJS。external/kzpocket。doc/UserConfig.md)。glyphware が要る。
 # デスクトップで既定 ON。量産 (MASTER) ビルドでも入れる (エンドユーザーが使う機能のため)。
-option(KRKRZ_USERCONF_WEB "enable the -userconf settings page (browser UI via appserve)" ${KRKRZ_DESKTOP})
+# PocketJS の C SDK は kzpocket が用意する (bun と cargo があれば作り、無ければ作成済みを取る。KZPOCKET_SDK_SOURCE)。
+# OFF か、submodule が無いときは、-userconf は無し、-about は簡易版 (WINVER = Win32 のダイアログ、SDL = 標準エラー出力)。
+option(KRKRZ_USERCONF "show the -userconf / -about screens (PocketJS via kzpocket)" ${KRKRZ_DESKTOP})
 
 # REPL はデスクトップでのみデフォルト有効
 option(KRKRZ_REPL "enable interactive TJS REPL (requires icline)" ${KRKRZ_DESKTOP})
@@ -193,10 +219,7 @@ endif()
 option(KRKRZ_USE_LOGCORE "enable LogCore (desktop logging features)" ${KRKRZ_DESKTOP})
 
 # コンパイル時 TVPLOG_LEVEL の上書き。空文字列なら build type に応じて自動
-# (MASTER=WARNING / NDEBUG=INFO / それ以外=DEBUG)。実行時 -loglevel=DEBUG を
-# 効かせるためには Release/RelWithDebInfo (NDEBUG) でも DEBUG マクロが
-# コンパイル時に展開される必要があるので、その場合 -DKRKRZ_LOG_LEVEL=DEBUG
-# (= 1) を渡してビルドする。
+# (MASTER=WARNING / それ以外=DEBUG。既定は common/utils/LogIntf.h)。
 # 値: VERBOSE / DEBUG / INFO / WARNING / ERROR / CRITICAL / OFF (大文字)
 set(KRKRZ_LOG_LEVEL "" CACHE STRING "Compile-time log level override (VERBOSE/DEBUG/INFO/WARNING/ERROR/CRITICAL/OFF; empty = auto by build type)")
 if(NOT KRKRZ_LOG_LEVEL STREQUAL "")
@@ -231,14 +254,14 @@ endif()
 
 # DrawThreadPool (TVPBeginThreadTask 系) の利用統計を atomic カウンタで採取。
 # memoverlay やログから「分散経路の利用率」「メイン spin 時間」等を観察できる。
-# Switch 等で他コアが使われずメインだけ詰まる現象の調査用。
+# 家庭用機などで他コアが使われずメインだけ詰まる現象の調査用。
 # OFF (デフォルト): カウンタ操作が完全に消えるので実 build に影響なし。
 option(KRKRZ_DRAW_STATS "collect DrawThreadPool usage stats (atomic counters)" OFF)
 
 # SDL3 内部の malloc/calloc/realloc/free を SDL_SetMemoryFunctions で
 # 本体側に redirect し GlobalAllocStats の Sdl collector に集計する機能。
 # OFF (デフォルト): SDL3 はデフォルトのアロケータをそのまま使う (SDL_SetMemoryFunctions
-# は呼ばれない)。NX 等で SDL_SetMemoryFunctions による hook が問題を起こすため、
+# は呼ばれない)。家庭用機等で SDL_SetMemoryFunctions による hook が問題を起こすため、
 # 動作検証中はデフォルト OFF。観測したいプラットフォームでのみ ON にする。
 option(KRKRZ_SDLMEMORY_STAT "hook SDL3 allocator via SDL_SetMemoryFunctions for GlobalAllocStats" OFF)
 
@@ -794,6 +817,26 @@ endif()
 # ${KRKRZ_LIB_ELEMENTS} をリンクし、 KRKRZ_HAS_ELEMENTS で consumer 側 (#ifdef) を
 # 有効化する。 KRKRZ_USE_ELEMENTS=OFF で完全に除外。
 set(KRKRZ_LIB_ELEMENTS "")
+# ----------------------------------------------------
+# SDL3 は elements より先に用意する。
+#   external/elements は SDL3::SDL3 が無いと単体ビルド用に release-3.4.0 を FetchContent する。
+#   FetchContent は先に宣言した版が勝つので、ここで先に宣言しないと 3.4.0 になる。
+#   3.4.0 は Wayland で pointer の無い seat にカーソルを設定して落ちる
+#   (GNOME のスクリーンセーバー中に起動すると Wayland_ShowCursor で segfault。上流 79b40ad で修正)。
+#   版は家庭用機向けのビルドが使う SDL と揃える (FETCHCONTENT_SOURCE_DIR_SDL3 での差し替えも従来どおり効く)。
+set(KRKRZ_SDL3_GIT_TAG "release-3.4.18" CACHE STRING "SDL3 version (git tag) fetched for the SDL variant")
+if (KRKRZ_VARIANT STREQUAL "SDL" AND NOT TARGET SDL3::SDL3)
+	include(FetchContent)
+	FetchContent_Declare(
+		SDL3
+		GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+		GIT_TAG ${KRKRZ_SDL3_GIT_TAG}
+	)
+	set(SDL_SHARED ON CACHE BOOL "Build SDL shared library")
+	set(SDL_STATIC OFF CACHE BOOL "Build SDL static library")
+	FetchContent_MakeAvailable(SDL3)
+endif()
+
 if (KRKRZ_USE_ELEMENTS AND NOT KRKRZ_VARIANT STREQUAL "LIB")
 	if (NOT TARGET cycfi::elements)
 		# host UI backend を variant で選ぶ。
@@ -808,6 +851,20 @@ if (KRKRZ_USE_ELEMENTS AND NOT KRKRZ_VARIANT STREQUAL "LIB")
 		endif()
 		# サンプル/テストはビルド対象外
 		set(ELEMENTS_BUILD_EXAMPLES OFF CACHE BOOL "Build Elements examples" FORCE)
+		# Elements に ThorVG を入れるか (既定 OFF = 入れない)。Elements は図形と画像を
+		# elements の CPU ラスタ、文字を glyphware で描き、SVG は描けるプラグイン
+		# (layerExVector) が登録したときだけ。ON では起動オプション
+		# -elementsraster=thorvg / -elementstext=thorvg で ThorVG でも描ける
+		# (doc/ElementsVectorRendering.md §6)
+		option(KRKRZ_ELEMENTS_THORVG "Build ThorVG into Elements as a fallback renderer (-elementsraster=thorvg / -elementstext=thorvg)" OFF)
+		if (NOT KRKRZ_ELEMENTS_THORVG)
+			set(ELEMENTS_USE_THORVG OFF CACHE BOOL "Use ThorVG for Elements rendering" FORCE)
+			# フォントは本体の glyphware のキーで登録する (バイトを elements に渡さない)
+			set(ELEMENTS_HOST_FONT_KEYS ON CACHE BOOL "register_font passes host keys" FORCE)
+		else()
+			set(ELEMENTS_USE_THORVG ON CACHE BOOL "Use ThorVG for Elements rendering" FORCE)
+			set(ELEMENTS_HOST_FONT_KEYS OFF CACHE BOOL "register_font passes host keys" FORCE)
+		endif()
 		# ThorVG は krkrz に静的リンクする
 		set(TVG_BUILD_SHARED OFF CACHE BOOL "Build ThorVG as static" FORCE)
 		set(TVG_STATIC_MODULES ON CACHE BOOL "Use static modules in ThorVG" FORCE)
@@ -831,11 +888,13 @@ if (KRKRZ_USE_ELEMENTS AND NOT KRKRZ_VARIANT STREQUAL "LIB")
 		# へ橋渡しする。
 		set(ELEMENTS_FILE_IO_SUPPORT OFF CACHE BOOL "Allow elements to read resources from disk" FORCE)
 		# 読み上げ (スクリーンリーダー): ダイアログを OS のアクセシビリティ API へ
-		# 出す (AccessKit の prebuilt を elements が FetchContent で取る)。 デスクトップ
-		# (Windows / macOS / Linux) だけ。 doc/specification/accessibility.md
+		# 出す (AccessKit の prebuilt を elements が FetchContent で取る)。 Windows /
+		# macOS / Linux / iOS / Android で既定 ON (AccessKit に Web 版は無いので
+		# wasm は OFF)。 外枠は設定で OFF にできる (krkrz_ios の "a11y"、
+		# krkrz_android の "a11y" プラグイン)。 doc/specification/accessibility.md
 		set(_krkrz_a11y_default OFF)
-		if (NOT ANDROID AND NOT EMSCRIPTEN AND NOT IOS
-		    AND CMAKE_SYSTEM_NAME MATCHES "^(Windows|Darwin|Linux)$")
+		if (NOT EMSCRIPTEN AND (ANDROID OR IOS
+		    OR CMAKE_SYSTEM_NAME MATCHES "^(Windows|Darwin|Linux)$"))
 			set(_krkrz_a11y_default ON)
 		endif()
 		option(KRKRZ_USE_A11Y "Expose Elements dialogs to OS screen readers (AccessKit)" ${_krkrz_a11y_default})
@@ -847,6 +906,9 @@ if (KRKRZ_USE_ELEMENTS AND NOT KRKRZ_VARIANT STREQUAL "LIB")
 		# ThorVG は自前で global operator new/delete を override するが、 krkrz も
 		# GlobalAllocStats で override するため LNK2005 で衝突する。 ThorVG 側の
 		# ガードを有効化し ThorVG 内部の new も krkrz の統計プールへ通す。
+		# Elements が ThorVG を使わない (KRKRZ_ELEMENTS_THORVG=OFF) ときも、
+		# layerExVector が先に thorvg ターゲットを作っていて、 静的リンクする
+		# 機種 (Web など) では exe に入るので、 同じく付ける必要がある。
 		if (TARGET thorvg)
 			target_compile_definitions(thorvg PRIVATE THORVG_NO_GLOBAL_NEW_OVERRIDE=1)
 		endif()
@@ -880,9 +942,16 @@ if (KRKRZ_USE_ELEMENTS AND NOT KRKRZ_VARIANT STREQUAL "LIB")
 	# ThorVG の Lottie ローダは JerryScript (式評価) と RapidJSON を道連れにする。
 	# OFF のときはそれらのソースが 1 本もコンパイルされないので、 内蔵ライセンス
 	# 一覧にも載せない (licenses/manifest.json の "when" と対応)。
-	if (TVG_LOADER_LOTTIE)
+	if (TVG_LOADER_LOTTIE AND KRKRZ_ELEMENTS_THORVG)
 		list(APPEND KRKRZ_DEFINES TVP_LICENSE_WITH_LOTTIE)
 	endif()
+	if (KRKRZ_ELEMENTS_THORVG)
+		# ThorVG を exe に入れる構成だけ内蔵ライセンス一覧に載せる
+		list(APPEND KRKRZ_DEFINES TVP_LICENSE_WITH_THORVG)
+	endif()
+	# GlyphwareTvgBridge.cpp (プラグインの ThorVG へ渡す glyphware のブリッジ) は
+	# ThorVG 無しでも要る。ブリッジの型のヘッダー (thorvg_gw_bridge.h) だけ見えるようにする
+	set(KRKRZ_INC_TVG_BRIDGE ${CMAKE_CURRENT_SOURCE_DIR}/external/elements/external/thorvg/inc)
 endif()
 
 if (KRKRZ_VARIANT STREQUAL "LIB")
@@ -960,7 +1029,7 @@ if (NOT TARGET SDL3::SDL3)
 	FetchContent_Declare(
 		SDL3
 		GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
-		GIT_TAG main
+		GIT_TAG ${KRKRZ_SDL3_GIT_TAG}
 	)
 
 	set(SDL_SHARED ON CACHE BOOL "Build SDL shared library")
@@ -1266,6 +1335,13 @@ add_executable(${EXENAME} MACOSX_BUNDLE
 	${KRKRZ_SRC_ADD}
 	${RESOURCE_FILES}
 )
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+	# Info.plist の版 (iOS は外枠がアプリの版を入れる)
+	set_target_properties(${EXENAME} PROPERTIES
+		MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+		MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+		MACOSX_BUNDLE_LONG_VERSION_STRING "${PROJECT_VERSION}")
+endif()
 
 else()
 
@@ -1294,6 +1370,7 @@ endif()
 
 target_include_directories(${EXENAME} PRIVATE
 	${KRKRZ_INC}
+	${KRKRZ_INC_TVG_BRIDGE}
 	${KRKRZ_INC_GENERIC}
 	${KRKRZ_INC_SDL3}
 	${KRKRZ_INC_PLATFORM}
@@ -1334,6 +1411,7 @@ target_link_libraries( ${EXENAME} PRIVATE
 	${KRKRZ_LIB_DAP}
 	${RESOURCE_LIB}
 	$<$<AND:$<PLATFORM_ID:Windows>,$<BOOL:${KRKRZ_DESKTOP}>>:shell32>   # TVPExecuteProgram: ShellExecuteW (App Paths 解決)。 デスクトップのみ
+	$<$<PLATFORM_ID:Linux>:${CMAKE_DL_LIBS}>   # dlopen (プラグイン、fontconfig)
 )
 
 # 外枠 (iOS など) がターゲット定義ディレクトリ内で処理したいこと
@@ -1341,6 +1419,11 @@ target_link_libraries( ${EXENAME} PRIVATE
 # 外枠側で function(krkrz_platform_target_hook TARGET) を定義しておくと呼ばれる。
 if(COMMAND krkrz_platform_target_hook)
 	krkrz_platform_target_hook(${EXENAME})
+endif()
+
+# OS のフォントの一覧 (generic/environ/SystemFontListMac.cpp)
+if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
+	target_link_libraries(${EXENAME} PRIVATE "-framework CoreText" "-framework CoreFoundation")
 endif()
 
 # macOS の OpenGL ES は ANGLE (Metal バックエンド) で提供する。 macOS には
@@ -1367,8 +1450,9 @@ if(APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "iOS" AND KRKRZ_USE_OPENGL)
 	# libEGL → libGLESv2 の依存 (@rpath/...) を解決させる
 	set_property(TARGET ${EXENAME} APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
 	set_property(TARGET ${EXENAME} APPEND PROPERTY INSTALL_RPATH "@executable_path/../Frameworks")
-	# main.cpp がヒントに渡すファイル名
+	# main.cpp がヒントに渡すファイル名 / 同梱するので ANGLE をライセンス一覧に載せる
 	target_compile_definitions(${EXENAME} PRIVATE
+		TVP_LICENSE_WITH_ANGLE
 		KRKRZ_ANGLE_GLES_LIB="$<TARGET_FILE_NAME:unofficial::angle::libGLESv2>"
 		KRKRZ_ANGLE_EGL_LIB="$<TARGET_FILE_NAME:unofficial::angle::libEGL>")
 endif()
@@ -1520,6 +1604,7 @@ add_executable( ${EXENAME} WIN32
 
 target_include_directories( ${EXENAME} PRIVATE 
 	${KRKRZ_INC}
+	${KRKRZ_INC_TVG_BRIDGE}
 	${KRKRZ_INC_WIN32} 
 	${JPEG_INCLUDE_DIR}
 	${PICOJSON_INCLUDE_DIRS}
@@ -1569,6 +1654,21 @@ install(TARGETS ${EXENAME}
 
 endif() # KRKRZ_VARIANT
 
+# ビルドしたプラグインを、install と同じ並び (exe の隣の ${PLUGIN_DIR}/) に出す。
+# ビルドツリーの exe からそのまま読めるようにするため (以前は plugins/<名前>/<構成>/ に
+# 出るだけで、exe の隣に手で置いた古いコピーが読まれ続けることがあった)。
+# 本体はデータフォルダ → exe のフォルダ → ${PLUGIN_DIR}/ の順に探すので、exe の隣に
+# 同名の DLL を残すとそちらが先に読まれる点に注意。macOS はバンドルへ POST_BUILD で
+# 写しているので対象外。exe の無い LIB variant も対象外 (どの variant も exe はここまでに作る)。
+if(TARGET ${EXENAME} AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN)
+foreach(PLUGIN ${KRKRZ_DYNAMIC_PLUGINS})
+	set_target_properties(${PLUGIN} PROPERTIES
+		RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:${EXENAME}>/${PLUGIN_DIR}"
+		LIBRARY_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:${EXENAME}>/${PLUGIN_DIR}"
+	)
+endforeach()
+endif()
+
 # 出力名の差し替え (KRKRZ_EXE_NAME)。LIB variant には exe ターゲットが無いので
 # TARGET ガードを噛ませる。install(TARGETS) は generate 時の OUTPUT_NAME を
 # 見るので、ここで後から設定しても配布物側にも効く。
@@ -1578,36 +1678,35 @@ if(KRKRZ_EXE_NAME AND TARGET ${EXENAME})
 endif()
 
 # ----------------------------------------------------
-# エンジン設定 (-userconf) のブラウザ UI
-#   appserve (external/appserve) をライブラリとしてリンクし、画面
-#   (common/base/userconf_web/ + appserve の JS ランタイム) を exe に埋め込む。
-#   KRKRZ_USERCONF_WEB が無いと TVPExecuteUserConfig() は何もしない。
+# エンジン設定 (-userconf) とバージョン情報 (-about) の画面
+#   kzpocket (PocketJS) をリンクし、画面のデータ (userconf_ui/data/userconf.pkb) を exe に埋め込む。
 # ----------------------------------------------------
-if(KRKRZ_USERCONF_WEB AND TARGET ${EXENAME})
-	set(APPSERVE_BUILD_APP OFF CACHE BOOL "" FORCE)
-	set(APPSERVE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-	add_subdirectory(external/appserve EXCLUDE_FROM_ALL)
-	target_link_libraries(${EXENAME} PRIVATE appserve::core)
-	target_compile_definitions(${EXENAME} PRIVATE KRKRZ_USERCONF_WEB TVP_LICENSE_WITH_APPSERVE)
-
-	# 画面を 1 つのフォルダへ集めてから埋め込む (元ファイルを編集すれば次の configure で取り込み直す)
-	set(_ucw_stage "${CMAKE_CURRENT_BINARY_DIR}/userconf_web")
-	file(REMOVE_RECURSE "${_ucw_stage}")
-	file(MAKE_DIRECTORY "${_ucw_stage}/lib")
-	foreach(_ucw_pair
-			"${CMAKE_CURRENT_SOURCE_DIR}/external/appserve/web/lib|lib"
-			"${CMAKE_CURRENT_SOURCE_DIR}/common/base/userconf_web|.")
-		string(REPLACE "|" ";" _ucw_pair "${_ucw_pair}")
-		list(GET _ucw_pair 0 _ucw_src)
-		list(GET _ucw_pair 1 _ucw_dst)
-		file(GLOB_RECURSE _ucw_files RELATIVE "${_ucw_src}" "${_ucw_src}/*")
-		foreach(_f IN LISTS _ucw_files)
-			configure_file("${_ucw_src}/${_f}" "${_ucw_stage}/${_ucw_dst}/${_f}" COPYONLY)
-		endforeach()
-	endforeach()
-	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/common/base/userconf_web")
-	appserve_embed_web(${EXENAME} WEB_DIR "${_ucw_stage}" NAME krkrz_userconf_web)
-	message(STATUS "krkrz: -userconf browser UI (appserve)")
+if(KRKRZ_USERCONF AND TARGET ${EXENAME} AND TARGET glyphware)
+	if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/kzpocket/CMakeLists.txt")
+		set(_ucn_problem "external/kzpocket is missing (git submodule update --init)")
+	endif()
+	if(_ucn_problem)
+		message(WARNING "krkrz: the -userconf screen is disabled: ${_ucn_problem}")
+	else()
+		if(NOT TARGET kzpocket)
+			set(KZPOCKET_BUILD_SDL OFF CACHE BOOL "" FORCE)
+			add_subdirectory(external/kzpocket EXCLUDE_FROM_ALL)
+		endif()
+		set(_ucn_pkb "${CMAKE_CURRENT_SOURCE_DIR}/common/base/userconf_ui/data/userconf.pkb")
+		set(_ucn_c "${CMAKE_CURRENT_BINARY_DIR}/krkrz_userconf_pkb.c")
+		file(SIZE "${_ucn_pkb}" _ucn_size)
+		set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ucn_pkb}")
+		file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/krkrz_userconf_pkb_size.c"
+			CONTENT "extern const unsigned int krkrz_userconf_pkb_size;\nconst unsigned int krkrz_userconf_pkb_size = ${_ucn_size};\n")
+		add_custom_command(OUTPUT "${_ucn_c}"
+			COMMAND ${CMAKE_COMMAND} -DINPUT=${_ucn_pkb} -DOUTPUT=${_ucn_c} -DSYMBOL=krkrz_userconf_pkb
+				-P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/Bin2C.cmake
+			DEPENDS "${_ucn_pkb}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Bin2C.cmake" VERBATIM)
+		target_sources(${EXENAME} PRIVATE "${_ucn_c}" "${CMAKE_CURRENT_BINARY_DIR}/krkrz_userconf_pkb_size.c")
+		target_link_libraries(${EXENAME} PRIVATE kzpocket)
+		target_compile_definitions(${EXENAME} PRIVATE KRKRZ_USERCONF TVP_LICENSE_WITH_POCKETJS)
+		message(STATUS "krkrz: -userconf / -about screens (PocketJS)")
+	endif()
 endif()
 
 # ----------------------------------------------------
@@ -1684,4 +1783,22 @@ endforeach()
 if (KRKRZ_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/CMakeLists.txt")
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+# プラグインへ GPU を渡す口の試験用プラグイン (GPU モードのデスクトップビルドだけ。tests/gpuplugin)。
+# 配布物に要らない DLL なので既定では作らない: -DKRKRZ_BUILD_GPU_PLUGIN_TEST=ON
+option(KRKRZ_BUILD_GPU_PLUGIN_TEST "build the test plugin for the GPU plugin interface (tests/gpuplugin)" OFF)
+if (KRKRZ_BUILD_GPU_PLUGIN_TEST AND KRKRZ_CANVAS_GPU AND TARGET ${EXENAME} AND NOT ANDROID AND NOT EMSCRIPTEN
+    AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/gpuplugin/CMakeLists.txt")
+    add_subdirectory(tests/gpuplugin)
+    # macOS は本体のプラグインと同じくバンドルの Contents/MacOS (exe と同じフォルダ) に置く
+    if (APPLE)
+        set(_gputest_dir "$<TARGET_FILE_DIR:${EXENAME}>")
+    else()
+        set(_gputest_dir "$<TARGET_FILE_DIR:${EXENAME}>/${PLUGIN_DIR}")
+    endif()
+    set_target_properties(gputest PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${_gputest_dir}"
+        LIBRARY_OUTPUT_DIRECTORY "${_gputest_dir}"
+    )
 endif()

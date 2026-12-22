@@ -265,7 +265,7 @@ void TVPRenderMemoryOverlay(SDL_Renderer *renderer)
 
 #ifdef KRKRZ_DRAW_STATS
 	// DrawThreadPool 利用統計。500ms ごとに前回 snapshot との delta を計算して
-	// 1 秒換算で表示する (Switch 等で他コアが使われない問題の調査用)。
+	// 1 秒換算で表示する (家庭用機などで他コアが使われない問題の調査用)。
 	static TVPDrawThreadStatsSnapshot s_prev_stats = {};
 	static bool                       s_stats_inited = false;
 	static uint32_t                   s_stats_last_refresh_ms = 0;

@@ -32,7 +32,7 @@ struct aligned_allocator : public std::allocator<T>
 		// posix_memalign は alignment が sizeof(void*) 以上の 2 冪でないと EINVAL を
 		// 返し、出力ポインタは未設定のまま残る。TAlign=4 (AxisParam<> 既定) のとき
 		// 未初期化ポインタをそのまま返してヒープ破壊するバグがあった
-		// (NX/PS5 の TVPResampleImage クラッシュの原因)。alignment を下駄上げし、
+		// (家庭用機の TVPResampleImage クラッシュの原因)。alignment を下駄上げし、
 		// 失敗は bad_alloc にする。
 		std::size_t align = TAlign < sizeof(void*) ? sizeof(void*) : TAlign;
 		void* ret = nullptr;

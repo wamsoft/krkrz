@@ -16,6 +16,7 @@
 #endif
 #include "tvpinputdefs.h"
 #include "app.h"
+#include "../base/PocketScreenWindow.h"   // ゲーム中に開く本体の画面
 
 #include <vector>
 #include <filesystem>        // InitDataPath (相対パスの -datapath をカレントディレクトリ基準に)
@@ -41,7 +42,7 @@
 #ifdef __EMSCRIPTEN__
 	#include <emscripten.h>
 #endif
-// PS5 SDK には dlfcn.h が無く、NX はヘッダはあるが dlopen の実体が無い
+// 家庭用機には dlfcn.h や dlopen の実体が無い
 // (どちらも下の RTLD_NODELETE 判定で固定処理ごと外れる)
 #if !defined(SDL_PLATFORM_WINDOWS) && !defined(__EMSCRIPTEN__) && !defined(NN_NINTENDO_SDK) && __has_include(<dlfcn.h>)
 	#include <dlfcn.h>   // SDL3Application::LoadLibrary (DLL の固定 RTLD_NODELETE)
@@ -103,7 +104,7 @@ SDL3Application::SDL3Application()
 
 #ifdef __EMSCRIPTEN__
 	// wasm: リソースは wasm に埋め込まず、krkrz_web 側が preload バンドルで
-	// MEMFS /resource に upfront 配置する (NX の file://basepath/resource と同発想)。
+	// MEMFS /resource に upfront 配置する (家庭用機のリソースの置き方と同じ発想)。
 	// file:// で同期読みするため、最初期の config.cf 読み (charset 決定) も安全。
 	// 案件別 charset は /resource/config.cf で切り替わる。
 	_ResourcePath = TJS_W("file://./resource/");
@@ -231,7 +232,7 @@ tjs_string SDL3Application::AppDataPath() const
 // SDL_Locale は language ("ja") と country ("JP", 無ければ nullptr) の 2 つ。
 // BCP-47 として "ja-JP" のように連結して返す (country 無しなら言語のみ)。
 //
-// SDL に locale バックエンドが無い機種 (NX / PS5) では count=0 / nullptr が
+// SDL に locale バックエンドが無い機種 (家庭用機) では count=0 / nullptr が
 // 返るので、 そこは機種依存部の派生クラスが override して本体 API を叩く。
 std::string SDL3Application::GetSystemLanguage() const
 {
@@ -687,14 +688,29 @@ void
 SDL3Application::MessageDlg(const tjs_string& string, const tjs_string& caption, int type, int button)
 {
 #ifdef KRKRZ_HAS_ELEMENTS
-	// まずゲームウィンドウ上の Elements overlay モーダルで表示する (独立
-	// ウィンドウを作らない)。 gamescope (Steam Deck) はセカンダリウィンドウを
-	// 表示できないため、 ネイティブ messagebox は Deck では見えない。
-	// window/DrawDevice 未初期化 (起動前エラー等) や overlay 起動失敗時のみ
-	// 下のネイティブ messagebox にフォールバックする。
+	// 層3: ゲームウィンドウ上の Elements overlay モーダル (独立ウィンドウを
+	// 作らない)。 gamescope (Steam Deck) はセカンダリウィンドウを表示できない
+	// ため、 ネイティブ messagebox は Deck では見えない。
+	// 描画が一度も回っていない段階 (ウィンドウ構築中など) は
+	// TVPInformElements 側が false を返すので、 そのまま下の層へ落ちる。
 	if (TVPInformElements(ttstr(caption.c_str()), ttstr(string.c_str())))
 		return;
 #endif
+	// 層1: プラットフォームのシステムダイアログ
+	if (NativeMessageDlg(string, caption, type))
+		return;
+
+	// 層0: どこにも出せなかった。 せめてログには残す。
+	TVPAddImportantLog(ttstr(TJS_W("[dialog] ")) + ttstr(caption.c_str()) +
+		ttstr(TJS_W(": ")) + ttstr(string.c_str()));
+}
+
+//---------------------------------------------------------------------------
+// 層1 既定実装: SDL の message box。 親ウィンドウがあれば親付きで出す。
+//---------------------------------------------------------------------------
+bool
+SDL3Application::NativeMessageDlg(const tjs_string& string, const tjs_string& caption, int type)
+{
 	SDL_MessageBoxFlags flags;
 	switch (type) {
 	case mtWarning:
@@ -729,7 +745,7 @@ SDL3Application::MessageDlg(const tjs_string& string, const tjs_string& caption,
 	if (auto* mainForm = (SDL3WindowForm*)MainWindowForm()) {
 		parent = static_cast<SDL_Window*>(mainForm->NativeWindowHandle());
 	}
-	SDL_ShowSimpleMessageBox(flags, cap_utf8.c_str(), str_utf8.c_str(), parent);
+	return SDL_ShowSimpleMessageBox(flags, cap_utf8.c_str(), str_utf8.c_str(), parent);
 }
 
 // ---------------------------------------------------------------------------
@@ -739,13 +755,35 @@ bool
 SDL3Application::ConfirmYesNo(const tjs_string& string, const tjs_string& caption)
 {
 #ifdef KRKRZ_HAS_ELEMENTS
-	// MessageDlg と同じ理由で overlay を優先し、 失敗時のみネイティブへ。
+	// 層3: MessageDlg と同じ理由で overlay を優先する。
 	{
 		bool yes = false;
 		if (TVPConfirmElements(ttstr(caption.c_str()), ttstr(string.c_str()), yes))
 			return yes;
 	}
 #endif
+	// 層1: プラットフォームのシステムダイアログ
+	{
+		bool yes = false;
+		if (NativeConfirmYesNo(string, caption, yes))
+			return yes;
+	}
+
+	// 層0: 問えなかった。 既定 (いいえ) で返すが、 黙って進むと原因が追えない
+	// のでログに残す。 家庭用機のように Yes/No を問えない機種はここに来る。
+	TVPAddImportantLog(ttstr(TJS_W("[confirm] ")) + ttstr(caption.c_str()) +
+		ttstr(TJS_W(": ")) + ttstr(string.c_str()) +
+		ttstr(TJS_W(" -> could not ask; assuming No")));
+	return false;
+}
+
+//---------------------------------------------------------------------------
+// 層1 既定実装: SDL の message box (Yes/No)。
+//   戻り値 false = 出せなかった。 yes は変更しない。
+//---------------------------------------------------------------------------
+bool
+SDL3Application::NativeConfirmYesNo(const tjs_string& string, const tjs_string& caption, bool& yes)
+{
 	std::string str_utf8, cap_utf8;
 	TVPUtf16ToUtf8(str_utf8, string);
 	TVPUtf16ToUtf8(cap_utf8, caption);
@@ -770,9 +808,10 @@ SDL3Application::ConfirmYesNo(const tjs_string& string, const tjs_string& captio
 
 	int buttonid = 0;
 	if (!SDL_ShowMessageBox(&data, &buttonid)) {
-		return false; // 表示失敗時は No 扱い
+		return false; // 出せなかった → 呼出側が層0 へ落とす
 	}
-	return buttonid == 1;
+	yes = (buttonid == 1);
+	return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1100,7 +1139,7 @@ SDL3Application::CreateAppLock(const ttstr &lockname)
 	}
 	return true;
 #elif defined(NN_NINTENDO_SDK)
-	// NX には flock が無く、アプリの多重起動も起きないので常に取得できた扱い
+	// 家庭用機には flock が無く、アプリの多重起動も起きないので常に取得できた扱い
 	return true;
 #else
 	// flock は fd を閉じた時点 / プロセス終了時に必ず外れる
@@ -1194,7 +1233,7 @@ SDL3Application::GetDefaultDrawDevice()
 	//   sdlogl : SDLOGLDrawDevice (OpenGL 直接 + 将来 PBO 経由、Canvas なしの純粋版)
 	//   ogl    : OGLDrawDevice    (OpenGL 直接 + Canvas/Texture/Shader/Offscreen 等のフル機能)
 	// 未指定時:
-	//   TVP_USE_OPENGL=ON  ビルド: sdlogl (Switch 等で TexUp 削減狙い、Phase A skeleton 段階)
+	//   TVP_USE_OPENGL=ON  ビルド: sdlogl (家庭用機などで TexUp 削減狙い、Phase A skeleton 段階)
 	//   TVP_USE_OPENGL=OFF ビルド: sdl    (OpenGL 機能なし)
 	tTJSVariant val;
 	if (TVPGetCommandLine(TJS_W("-drawdevice"), &val))
@@ -1399,6 +1438,9 @@ static bool IsUserInputEvent(const SDL_Event& event)
 SDL_AppResult
 SDL3Application::AppEvent(const SDL_Event& event)
 {
+	// ゲーム中に開いた本体の画面 (バージョン情報) の窓あてはゲームへ渡さない
+	if (TVPPocketScreenHandleEvent(event)) return SDL_APP_CONTINUE;
+
 	// アプリイベント (SendAppEvent で送られた user event) の呼び返し。
 	// window 紐付けが無いので window lookup より前に処理する。
 	if (event.type == mAppEventType) {

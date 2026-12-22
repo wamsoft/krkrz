@@ -1,6 +1,6 @@
 # ⚠ 日本語の Visual Studio で ninja を叩くとヘッダ依存が記録されない
 
-status: **原因特定・対処済み (2026-09-26)**
+status: **原因特定・対処済み (2026-09-26)。2026-10-27 に CMake 側で自動的に英語へ固定するよう改めた**
 対象: Windows + Ninja (CMake Presets の `*-windows*` 全部)
 
 ## 症状
@@ -47,8 +47,10 @@ msvc_deps_prefix = Note: including file:
 と**日本語で出る**ので、ninja が `/showIncludes` の出力を解釈できず
 **ヘッダ依存を 1 つも記録しない**。
 
-CMake は接頭辞を検出するとき**自分で `VSLANG=1033` を立てて**測るので、
-検出結果は常に英語になる。ビルド時のシェルが日本語のままだと食い違う。
+CMake は configure 時のコンパイラ検出で実際に cl を動かして接頭辞を測る。
+このとき言語を固定しないので、**configure した環境の言語**で焼かれる。
+configure とビルドで環境 (シェル・表示言語・`VSLANG`) が違うと食い違う。
+英語で configure して日本語の環境でビルドしても、その逆でも起きる。
 
 ### 見分け方
 
@@ -62,18 +64,25 @@ ninja -f build-Release.ninja -t deps <obj への相対パス>
 
 ## 対処
 
-**ビルドする環境で `VSLANG=1033` を立てる。**
+**CMake 側で、configure もビルドも英語に固定している** (`cmake/MsvcEnglishOutput.cmake`、2026-10-27)。
+利用者が環境変数を立てる必要は無い。
 
-- `CMakePresets.json` の `windows` プリセットに
-  `"environment": { "VSLANG": "1033" }` を入れた (configure と、それを継ぐビルドに効く)
-- シェルから直接 `ninja` を叩くときは `set VSLANG=1033` を忘れないこと
+1. `project()` より前に `VSLANG=1033` を環境変数に立てる → configure 中の接頭辞の測定が英語になる
+2. `project()` の後で、コンパイラを `cmake -E env VSLANG=1033 cl ...` の形で起動する
+   (`CMAKE_C_COMPILER_LAUNCHER` / `CMAKE_CXX_COMPILER_LAUNCHER`) → `cmake --build` / `make` /
+   `ninja` 直叩き / IDE のどの経路でも、ビルド時の出力が英語になる
 
-```bat
-call vcvars64.bat
-set VSLANG=1033
-cd build\x64-windows-win
-ninja -f build-Release.ninja krkrz64
-```
+umbrella の `CMakeLists.txt` と、単体ビルド用の `src/core/CMakeLists.txt` の両方で読む。
+ExternalProject で別ビルドする標準ツール (`cmake/KrkrzTools.cmake`) にも同じ指定を渡している。
+利用者が別の launcher (sccache など) を `CMAKE_<LANG>_COMPILER_LAUNCHER` で指定したときは上書きしない
+(そのときはビルド環境で `VSLANG=1033` を立てる)。
+
+以前ここに「`CMakePresets.json` の `windows` プリセットに `VSLANG` を入れた」と書いていたが、
+実際には入っていなかった。また、プリセットの環境は `cmake --build <dir>` (Makefile が使う形) には
+効かないので、入れても十分ではなかった。
+
+configure 時に、焼かれている接頭辞が英語でなければ警告を出す (下の «接頭辞は build ディレクトリごとに
+焼かれている» の直し方で直す)。
 
 ## ⚠ 接頭辞は build ディレクトリごとに焼かれている
 
@@ -92,10 +101,11 @@ ninja -f build-Release.ninja krkrz64
 
 ```
 rm -rf build/<preset>/CMakeFiles/*-msvc*
-set VSLANG=1033
-cmake .
-findstr /C:"msvc_deps_prefix" CMakeFilesules.ninja   ← 英語になったか確認
+cmake --preset <preset>
+findstr /C:"msvc_deps_prefix" build/<preset>/CMakeFiles/rules.ninja   ← 英語になったか確認
 ```
+
+(2026-10-27 の対策より前は、ここで `set VSLANG=1033` してから configure する必要があった。今は CMake が自分で立てる。)
 
 ## ⚠ 一度壊れた build ディレクトリは掃除が要る
 

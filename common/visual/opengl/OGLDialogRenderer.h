@@ -7,18 +7,27 @@
 //!
 //! Host DrawDevice は iTVPGLDialogHost を実装し、GL context / TextureDrawer /
 //! DestRect の借用 accessor を提供する。
+//!
+//! GLMesh2D があるビルド (KRKRZ_HAS_GLMESH2D) では命令の経路 (iTVPDialogSinkRenderer)
+//! も持つ: layer ごとのテクスチャを FBO の描画先にして、Elements の描画命令を
+//! GLMesh2D で描く (GPU モードと同じ受け口 tTVPElementsMeshSink。
+//! doc/ElementsVectorRendering.md §4)。
 //---------------------------------------------------------------------------
 #ifndef OGL_DIALOG_RENDERER_H
 #define OGL_DIALOG_RENDERER_H
 
 #include "elements/DialogRenderer.h"
+#include "elements/DialogSinkRenderer.h"
+#include "OpenGLHeader.h"
 #include <cstdint>
 #include <vector>
 #include <map>
+#include <memory>
 
 class iTVPGLContext;
 class GLTexture;
 class GLTextureDrawer;
+class tTVPGLElementsSink;
 
 //! @brief OGLDialogRenderer がホスト DrawDevice から GL リソース / DestRect を
 //!        借用するための小さな抽象。tTVPOGLDrawDevice と tTVPSDLOGLDrawDevice
@@ -49,7 +58,7 @@ public:
 //! 解除する。Renderer の destructor は GL context が生存していれば MakeCurrent
 //! して GLTexture を破棄、生存していなければ glDeleteTextures を呼ばずに
 //! handle をリークさせる (UB 回避)。
-class tTVPOGLDialogRenderer : public iTVPDialogRenderer
+class tTVPOGLDialogRenderer : public iTVPDialogRenderer, public iTVPDialogSinkRenderer
 {
 public:
 	explicit tTVPOGLDialogRenderer(iTVPGLDialogHost * host);
@@ -63,6 +72,10 @@ public:
 	void PresentOverlay(const void* layer, int x, int y, int w, int h) override;
 	void ReleaseLayer(const void* layer) override;
 
+	// 命令の経路 (GLMesh2D が無いビルドでは使えない = nullptr を返す)
+	cycfi::elements::render_sink* BeginLayerSink(const void* layer, int w, int h, bool& fresh) override;
+	void EndLayerSink(const void* layer) override;
+
 private:
 	iTVPGLDialogHost * _host;       //!< 借用 (所有しない)
 
@@ -74,8 +87,12 @@ private:
 		int w = 0;
 		int h = 0;
 		bool dirty = false;             //!< staging に書込済みで未アップロード
+		GLuint fbo = 0;                 //!< 命令の経路: texture を描画先にする FBO
+		                                //!< (中身は GL の向き = 行が下から上。貼るときに上下を返す)
 	};
 	std::map<const void*, Layer> _layers;
+	std::unique_ptr<tTVPGLElementsSink> _sink;   //!< 命令を 2D メッシュに積む (layer で使い回す)
+	const void* _sinkLayer = nullptr;             //!< いま命令を積んでいる layer
 
 	//! layer の GLTexture を破棄 (context 生存時のみ glDeleteTextures)。
 	void DestroyLayer(Layer& layer);

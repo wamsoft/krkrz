@@ -588,7 +588,8 @@ void TVPNegotiateStorageCacheBudget(iTVPMemoryAllocator *alloc)
 
 	// 0.75 を超えたら未使用エントリを駆逐、0.90 を超えたら使用中含めて駆逐。
 	// 任意スレッドから呼ばれうる (TVPClearOldStorageCache 内で StorageCacheCS を
-	// 取るのでスレッド安全)。callback 内から allocate / free を呼ばないこと。
+	// 取るのでスレッド安全)。callback はアロケータのロックを外した状態で呼ばれるので、
+	// 駆逐で free() が走ってもよい。
 	alloc->setPressureCallback([](float pressure) {
 		if (pressure >= kPressureHardThreshold) {
 			TVPClearOldStorageCache(0, /*force=*/true);

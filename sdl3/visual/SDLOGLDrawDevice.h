@@ -8,6 +8,8 @@
 #include "GLTexture.h"
 #include "GLVideoPresenter.h"   // iTVPGLVideoPresenter / iTVPGLVideoPresenterHost
 #include "OGLViewportBackground.h"
+#include "ScreenCoverGL.h"
+#include "ScreenCover.h"
 #include <SDL3/SDL.h>
 #include <functional>
 #include <mutex>
@@ -21,7 +23,7 @@
 //! @brief	SDL3 + OpenGL ES 直接版 DrawDevice
 //
 // SDLDrawDevice は SDL_Renderer (= SDL3 backend に依存) でテクスチャ更新を行うが、
-// SDL_UpdateTexture per-rect が Switch 実機で main CPU を 200-400 ms/s 食う問題が
+// SDL_UpdateTexture per-rect が 家庭用機の実機で main CPU を 200-400 ms/s 食う問題が
 // あった (handoff_graphics_mt_redesign.md Phase 9 まで)。
 //
 // このクラスは backend が opengl のときに SDL_Renderer 経路を使わず、
@@ -34,6 +36,7 @@
 // iTVPGLContext::GetContext で取得 (= OGLDrawDevice と context 共有可)。
 //---------------------------------------------------------------------------
 class tTVPSDLOGLDrawDevice : public tTVPDrawDevice
+	, public iTVPScreenCoverDevice     // 静止画のスクリーンカバー
 	, public iTVPGLVideoPresenterHost   // overlay 動画を pull 型で受ける登録口
 #ifdef KRKRZ_HAS_ELEMENTS
 	, public iTVPGLDialogHost         // renderer→DrawDevice: GL リソース借用
@@ -59,13 +62,13 @@ class tTVPSDLOGLDrawDevice : public tTVPDrawDevice
 
 	GLfloat _position[8];
 	//! GL の実フレームバッファサイズ (glViewport / 読み戻しの基準)。
-	//! 常にフルスクリーンの環境 (PS5 等) ではウィンドウの inner サイズ
+	//! 常にフルスクリーンの環境 (一部の家庭用機等) ではウィンドウの inner サイズ
 	//! (論理サーフェス) と一致しないので、 DestRect との換算が要る。
 	int SurfaceWidth;
 	int SurfaceHeight;
 
 	//! DestRect (論理サーフェス座標) を GL の実フレームバッファ座標へ移す。
-	//! 論理と物理が同じ環境 (デスクトップ / NX) では素通し。
+	//! 論理と物理が同じ環境 (デスクトップ / 家庭用機) では素通し。
 	tTVPRect ToPhysicalRect(const tTVPRect &r, int physW, int physH) const;
 
 	~tTVPSDLOGLDrawDevice();
@@ -158,6 +161,15 @@ private:
 	std::unique_ptr<tTVPOGLDialogRenderer> DialogRenderer;
 public:
 #endif
+private:
+	// スクリーンカバー (Elements の有無に関係なく使う)
+	tTVPScreenCoverGL ScreenCoverGL; //!< スクリーンカバーの描画 (GL コンテキストに属する)
+	bool SnapshotPass = false; //!< 静止画を撮るための描画中 (Show が覆い以降を描かずに戻る)
+	bool SnapshotOK = false;
+
+public:
+	//! iTVPScreenCoverDevice: 今の画面を 1 フレーム描いて静止画として写す
+	bool CaptureScreenCoverSnapshot() override;
 };
 //---------------------------------------------------------------------------
 

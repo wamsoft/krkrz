@@ -30,6 +30,9 @@ class tTVPSoundEventThread : public tTVPThread
 	std::mutex SuspendMutex;
 	bool SuspendThread;
 
+	// PendingLabelEventExists / NextLabelEventTick 専用の末端ロック。
+	// これを持っている間はほかのロックを取らないこと (BufferCS 保持中から呼ばれるため)。
+	tTJSCriticalSection LabelTickCS;
 	bool PendingLabelEventExists;
 	bool WndProcToBeCalled;
 	tjs_uint NextLabelEventTick;

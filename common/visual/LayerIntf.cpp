@@ -10366,9 +10366,10 @@ static std::shared_ptr<glyphware::Face> TVPFontResolveGlyphwareFace(const ttstr&
 	std::string token;
 	TVPUtf16ToUtf8(token, tjs_string(nameOrPath.c_str()));
 	if (token.empty()) return nullptr;
-	std::string key = TVPGlyphwareResolveFontKey(token);
+	int faceIndex = 0;
+	std::string key = TVPGlyphwareResolveFontKey(token, &faceIndex);
 	if (key.empty()) return nullptr;
-	return TVPGetGlyphwareRegistry().face(TVPGlyphwareEntryForKey(key));
+	return TVPGetGlyphwareRegistry().face(TVPGlyphwareEntryForKey(key, faceIndex));
 }
 
 // big-endian pack された軸タグ → "wght" 等の文字列 (末尾空白は落とす)

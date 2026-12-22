@@ -16,13 +16,17 @@
 #include "ElementsDialogManager.h"
 #include "DialogEventHandler.h"
 #include "DialogRenderer.h"
+#include "DialogSinkRenderer.h"   // GPU で描ける描画アダプタ (命令の経路)
+#include <elements/support/render_sink.hpp>
+
+static bool UseGpuSink();
 #include "ElementsInputMap.h"   // VK / マウス → cycfi 中立入力型 (パネルと共用)
 #include "ElementsSessionBuild.h" // 画面 JSON → overlay_session の組み立て (パネルと共用)
 #include "ElementsLayerPanel.h"    // ホストのレイヤに描くパネル (言語 / 再描画の fan-out)
 #include "DebugIntf.h"
 #include "MsgIntf.h"
 #include "CharacterSet.h"   // TVPUtf8ToUtf16
-#include "SysInitIntf.h"    // tTVPAtExit (終了時の ThorVG 後始末)
+#include "SysInitIntf.h"    // tTVPAtExit (終了時の elements ランタイムの後始末)
 #include "StorageIntf.h"    // TVPReadStream
 #include "Application.h"    // Application, MainWindowForm() / ResourcePath()
 #include "WindowIntf.h"     // iTVPWindow (cursor-warp: 仮想カーソル位置) / mcs enum
@@ -51,6 +55,7 @@
 #include <chrono>   // renderStats 区間計測 (steady_clock)
 #include <elements/base_view.hpp>        // cycfi 中立入力型 (mouse_button / key_code / mod_*)
 #include <elements/support/theme.hpp>    // get_theme / set_theme (フォーカスリング設定)
+#include <elements/support/canvas.hpp>   // canvas::soft_mode (-elementsraster)
 #include <elements/element/gamepad.hpp>  // cycfi 中立入力型 (pad_button)
 
 // テキスト入力の開始/停止 (ソフトキーボード制御) は host 依存。 WINVER は Win32 の
@@ -61,6 +66,9 @@
 
 #ifdef KRKRZ_HAS_A11Y
 #include <elements/a11y/accesskit_host.hpp>   // 読み上げ: OS のアクセシビリティ API へ出す
+#if defined(__ANDROID__)
+#include "A11yAndroid.h"     // 読み上げ: Android の View (UI スレッド) との橋渡し
+#endif
 #endif
 #include <elements/support/a11y.hpp>          // 読み上げツリー (snapshot / speech_lines)
 #include <mutex>             // 読み上げ: AT 操作のキュー
@@ -139,7 +147,38 @@ inline void HostSetTextInputArea(iTVPWindow* win,
 	static_cast<tTJSNI_Window*>(win)->SetOverlayTextInputArea(x, y, w, h, cursor);
 }
 
+// Elements の set_cursor() フック (elements/base_view.hpp)。
+// オーバーレイは吉里吉里のウィンドウに描いているので、 カーソルの形は吉里吉里の
+// レイヤ (Layer.cursor / KAG の cursorDefault 等) が決める。 Elements はホバーの
+// たびに「要素が指定しない = arrow」を SetCursor するため、 そのままだとゲームが
+// 設定したカーソル (.cur) が OS 標準の矢印で上書きされる。
+//  - arrow : OS は触らず、 吉里吉里のウィンドウに WM_SETCURSOR を送って
+//            今のレイヤのカーソルを当て直させる (MouseCursor::UpdateCursor)。
+//  - ibeam 等 (要素が明示した形) : 従来どおり Elements に任せる。 そこから外れる
+//            と arrow が来るので、 上の経路で吉里吉里のカーソルへ戻る。
+//  - 独立ウィンドウ (TVPElementsModalWindow) と他プロセスの窓の上 : 従来どおり。
+static bool HostElementsCursorHook(cycfi::elements::cursor_type type)
+{
+	if (type != cycfi::elements::cursor_type::arrow) return false;
+	POINT p;
+	if (!::GetCursorPos(&p)) return false;
+	HWND h = ::WindowFromPoint(p);
+	if (!h) return false;
+	DWORD pid = 0;
+	::GetWindowThreadProcessId(h, &pid);
+	if (pid != ::GetCurrentProcessId()) return false;
+	wchar_t cls[64];
+	if (::GetClassNameW(h, cls, 64) && ::wcscmp(cls, L"TVPElementsModalWindow") == 0)
+		return false;
+	::SendMessageW(h, WM_SETCURSOR, (WPARAM)h, MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+	return true;
+}
+inline void HostInstallCursorHook() { cycfi::elements::set_cursor_hook(&HostElementsCursorHook); }
+
 #else
+
+// SDL host では Elements が SDL_SetCursor する。
+inline void HostInstallCursorHook() {}
 
 inline bool HostHasScreenKeyboard() { return SDL_HasScreenKeyboardSupport(); }
 
@@ -180,12 +219,51 @@ inline void HostSetTextInputArea(iTVPWindow* /*win*/,
 #endif
 
 //---------------------------------------------------------------------------
+// 画面の切り欠きや丸角、OS の操作バーに隠れない領域 (セーフエリア)。
+// 描画面 (surface_w x surface_h) の実ピクセルで返す。概念の無い環境では描画面全体。
+// 環境変数 KRKRZ_SAFEAREA="左,上,右,下" (実ピクセルの余白) で、切り欠きの無い
+// 環境でも同じ条件を作って確かめられる。
+//---------------------------------------------------------------------------
+inline const char* HostGetEnv(const char* name);   // 定義は下 (std::getenv の無い環境がある)
+
+inline void HostGetSafeArea(int surface_w, int surface_h,
+                            int& x0, int& y0, int& x1, int& y1)
+{
+	x0 = 0; y0 = 0; x1 = surface_w; y1 = surface_h;
+	struct Insets { int l = 0, t = 0, r = 0, b = 0; bool set = false; };
+	static const Insets test = [] {
+		Insets i;
+		if (const char* e = HostGetEnv("KRKRZ_SAFEAREA"))
+			i.set = std::sscanf(e, "%d,%d,%d,%d", &i.l, &i.t, &i.r, &i.b) == 4;
+		return i;
+	}();
+	if (test.set) {
+		x0 = test.l; y0 = test.t; x1 = surface_w - test.r; y1 = surface_h - test.b;
+	}
+#ifndef __WINVER__
+	else if (SDL_Window* w = HostMainWindow()) {
+		// 矩形はウィンドウ座標なので、描画面の実ピクセルへ移す
+		int lw = 0, lh = 0;
+		SDL_Rect r;
+		if (SDL_GetWindowSize(w, &lw, &lh) && lw > 0 && lh > 0
+		    && SDL_GetWindowSafeArea(w, &r) && r.w > 0 && r.h > 0) {
+			const float kx = (float)surface_w / lw, ky = (float)surface_h / lh;
+			x0 = (int)(r.x * kx + 0.5f);
+			y0 = (int)(r.y * ky + 0.5f);
+			x1 = (int)((r.x + r.w) * kx + 0.5f);
+			y1 = (int)((r.y + r.h) * ky + 0.5f);
+		}
+	}
+#endif
+}
+
+//---------------------------------------------------------------------------
 // 物理 (ハードウェア) キーボードが接続されているか。
 //
 //  接続されていれば OS のソフトキーボードも内蔵仮想キーボードも不要で、
 //  そのままキー / 文字イベントが届く。 判定は SDL_HasKeyboard() で、 各
 //  プラットフォームの video ドライバが SDL_AddKeyboard/SDL_RemoveKeyboard を
-//  呼んでいることが前提 (NX / PS5 は対応済み)。
+//  呼んでいることが前提 (家庭用機は対応済み)。
 //---------------------------------------------------------------------------
 #ifdef __WINVER__
 
@@ -214,8 +292,8 @@ inline bool HostHasPhysicalKeyboard()
 
 // OS のスクリーンキーボードが focus 駆動でそのまま使える「非ブロッキングの
 // 浮動オーバレイ」か。 Steam Deck の OSK (steam://open/keyboard) がこれで、
-// StartTextInput で出て StopTextInput で閉じる。 NX の swkbd / PS5 の
-// SceImeDialog のようなブロッキングアプレットの環境は false = 内蔵仮想
+// StartTextInput で出て StopTextInput で閉じる。 家庭用機の
+// 文字入力の画面のようにブロッキングする環境は false = 内蔵仮想
 // キーボードを使う。
 inline bool HostScreenKeyboardIsFloating()
 {
@@ -244,7 +322,7 @@ inline bool ForceVirtualKeyboard()
 //---------------------------------------------------------------------------
 // 内蔵仮想キーボードのレイアウト JSON。
 //
-//  OS のソフトキーボード (NX の swkbd アプレット / PS5 の SceImeDialog) が
+//  OS のソフトキーボード (家庭用機の文字入力の画面など) が
 //  無い・使いたくない場面で、 Elements 自身が英数キーボードを描く。
 //  キーは押すたびに入力先ダイアログのテキスト欄へ直接流し込むため、 この
 //  画面自体は入力内容を保持しない (下の入力欄がそのまま更新される)。
@@ -452,6 +530,7 @@ struct tTVPElementsDialogManager::Impl
 		// サイズ / 配置基準 surface) が前回と一致するフレームは、 レンダラが
 		// layer キーで保持しているテクスチャを同じ位置に提示するだけで済む。
 		bool cache_valid = false;                  // 提示可能な前回描画があるか
+		bool cache_gpu = false;                    // 前回は命令の経路 (GPU) で描いたか
 		iTVPDrawDevice* cache_device = nullptr;    // 前回描画したデバイス
 		int cache_buf_w = 0, cache_buf_h = 0;      // 前回の buffer ピクセルサイズ
 		int cache_sw = 0, cache_sh = 0;            // 前回の render_sw/sh (配置基準)
@@ -467,6 +546,8 @@ struct tTVPElementsDialogManager::Impl
 		// DestRect だけが動くケース (setViewport 等) で提示位置を作り直す。
 		int cache_area_x = 0, cache_area_y = 0;
 		int cache_area_w = 0, cache_area_h = 0;
+		// 前回の、パネルを置いてよい範囲 (セーフエリアとゲーム画像を合わせたもの)
+		int cache_keep[4] = { 0, 0, 0, 0 };
 		int cache_px = 0, cache_py = 0;            // 前回 PresentOverlay の引数
 		int cache_pw = 0, cache_ph = 0;
 
@@ -1341,6 +1422,9 @@ struct tTVPElementsDialogManager::Impl
 			a11y_host = cycfi::elements::a11y::accesskit_host::attach_sdl(sw);
 #endif
 			if (a11y_host && !a11y_label.empty()) a11y_host->set_window_label(a11y_label);
+#if defined(__ANDROID__)
+			TVPA11yAndroidSetHost(a11y_host.get());
+#endif
 			if (a11y_host)
 				a11y_host->on_active_changed([this](bool) {
 					if (std::this_thread::get_id() == a11y_main_thread) CheckA11yActiveChanged();
@@ -1355,6 +1439,9 @@ struct tTVPElementsDialogManager::Impl
 				if (up->a11y) up->a11y->os.reset();
 			}
 			if (game.slot) game.slot->os.reset();
+#if defined(__ANDROID__)
+			TVPA11yAndroidSetHost(nullptr);
+#endif
 			a11y_host.reset();
 		}
 #endif
@@ -1393,12 +1480,15 @@ struct tTVPElementsDialogManager::Impl
 		UpdateLayerHook();
 		CheckA11yActiveChanged();
 		if (!a11y_host) return;
+		// iOS: SDL が GL / Metal の view を作ると root view が差し替わるので付け直す
+		// (他の OS では何もしない)。 付け直したら座標も全部送り直す。
+		bool view_moved = a11y_host->refresh_native_view();
 		// present 変換 (dialog 論理座標 → window client px) をそのまま使う。
 		// Linux (AT-SPI) はウィンドウ座標なので、 px → ウィンドウ座標へ直す。
-		// 描画面 (renderer の surface) の座標 → OS 側の単位。 Windows は
-		// ウィンドウの物理ピクセル、 macOS はポイント × backingScaleFactor
-		// (SDL のウィンドウが高解像度でなくても Retina なら 2)、 Linux (AT-SPI) は
-		// ウィンドウ座標。 surface は環境によって物理ピクセルだったり論理サイズ
+		// 描画面 (renderer の surface) の座標 → OS 側の単位。 Windows / Android は
+		// ウィンドウ (View) の物理ピクセル、 macOS はポイント × backingScaleFactor
+		// (SDL のウィンドウが高解像度でなくても Retina なら 2)、 iOS はポイント ×
+		// view の contentScaleFactor、 Linux (AT-SPI) はウィンドウ座標。 surface は環境によって物理ピクセルだったり論理サイズ
 		// だったりするので、 実際の比で換算する。
 		float to_os = 1.0f;
 #if !defined(__WINVER__)
@@ -1409,7 +1499,7 @@ struct tTVPElementsDialogManager::Impl
 			int surf_w = 0, surf_h = 0;
 			if (iTVPDialogRenderer* r = FindRenderer(device)) r->GetSurfaceSize(surf_w, surf_h);
 			if (surf_w <= 0) surf_w = pw;
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 			const float target_w = (float)lw;
 #elif defined(__APPLE__)
 			const float target_w = (float)lw * a11y_host->native_scale();
@@ -1419,7 +1509,7 @@ struct tTVPElementsDialogManager::Impl
 			if (surf_w > 0 && target_w > 0) to_os = target_w / (float)surf_w;
 		}
 #endif
-		bool changed = false;
+		bool changed = view_moved;
 		for (size_t i = 0; i < instances.size(); ++i) {
 			Instance& inst = *instances[i];
 			if (!inst.a11y || !inst.session) continue;
@@ -1460,7 +1550,27 @@ struct tTVPElementsDialogManager::Impl
 			// primary layer の座標 → window client px (DestRect = ゲーム画像の表示領域)
 			int dx = 0, dy = 0, dw = 0, dh = 0;
 			tjs_int sw = 0, sh = 0;
-			if (iTVPDialogRenderer* r = FindRenderer(device)) r->GetDestRect(dx, dy, dw, dh);
+			if (iTVPDialogRenderer* r = FindRenderer(device)) {
+				r->GetDestRect(dx, dy, dw, dh);
+#ifndef __WINVER__
+				// DestRect は論理面 (inner) の座標。 描画面が inner と違う大きさのとき
+				// (Android のナビゲーションバー分など) は、 ダイアログの配置
+				// (in_scale / in_off) と同じく描画面へ移す。
+				int surf_w = 0, surf_h = 0;
+				r->GetSurfaceSize(surf_w, surf_h);
+				if (iTVPWindow* win = ImeTargetWindow()) {
+					const int iw = static_cast<tTJSNI_Window*>(win)->GetInnerWidth();
+					const int ih = static_cast<tTJSNI_Window*>(win)->GetInnerHeight();
+					if (surf_w > 0 && surf_h > 0 && iw > 0 && ih > 0 && (iw != surf_w || ih != surf_h)) {
+						const float sc = std::min((float)surf_w / iw, (float)surf_h / ih);
+						dx = (int)(dx * sc + (surf_w - iw * sc) * 0.5f + 0.5f);
+						dy = (int)(dy * sc + (surf_h - ih * sc) * 0.5f + 0.5f);
+						dw = (int)(dw * sc + 0.5f);
+						dh = (int)(dh * sc + 0.5f);
+					}
+				}
+#endif
+			}
 			if (device) device->GetSrcSize(sw, sh);
 			if (sw > 0 && sh > 0 && dw > 0 && dh > 0) {
 				cycfi::elements::a11y::transform xf{
@@ -2805,6 +2915,20 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 		area_x = dx; area_y = dy; area_w = dw; area_h = dh;
 	}
 
+	// ウィンドウ基準のパネルを置いてよい範囲。セーフエリアの外 (切り欠きなど) には
+	// 置かないが、ゲーム画像の上ならどこでもよい (画像に合わせた配置を動かさない)。
+	// 大きさには影響させない (倍率はゲーム画像とそろえたまま)。
+	int keep[4] = { area_x, area_y, area_x + area_w, area_y + area_h };
+	if (!content_base || dw <= 0 || dh <= 0) {
+		HostGetSafeArea(sw, sh, keep[0], keep[1], keep[2], keep[3]);
+		if (dw > 0 && dh > 0) {
+			keep[0] = std::min(keep[0], dx);
+			keep[1] = std::min(keep[1], dy);
+			keep[2] = std::max(keep[2], dx + dw);
+			keep[3] = std::max(keep[3], dy + dh);
+		}
+	}
+
 	// 拡縮率 (present fit) の基準は「ゲームの基準面 (primary layer サイズ)」。
 	// 基準領域が基準面より大きいときは、 ゲーム画像と同様に UI も拡大して
 	// フィットさせる: 基準面いっぱいに author した全画面 UI は基準領域全面に、
@@ -2903,9 +3027,9 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 	// 再ラスタライズ抑止 (ElementsDialog.renderCache): session が dirty でなく、 描画
 	// 条件 (デバイス / buffer ピクセルサイズ / 配置基準 surface) も前回と同じ
 	// なら、 レンダラが layer キーで保持しているテクスチャを同じ位置に提示する
-	// だけで済む (ThorVG ラスタ + 全クリア + アップロードを省略)。 画面遷移
+	// だけで済む (ラスタ + 全クリア + アップロードを省略)。 画面遷移
 	// エフェクトの混色中は毎フレーム絵が変わるので除外。 ウィンドウリサイズ /
-	// NX docked⇔携帯 / renderScale 変更はサイズ不一致となり必ず再描画される。
+	// 家庭用機の据え置き⇔携帯の切り替え / renderScale 変更はサイズ不一致となり必ず再描画される。
 	if (render_cache && !dirty && inst.trans_effect.empty()
 	    && inst.cache_valid
 	    && inst.cache_device == device
@@ -2914,7 +3038,8 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 	    && inst.cache_surf_w == sw && inst.cache_surf_h == sh
 	    && inst.cache_fit == fit
 	    && inst.cache_area_x == area_x && inst.cache_area_y == area_y
-	    && inst.cache_area_w == area_w && inst.cache_area_h == area_h) {
+	    && inst.cache_area_w == area_w && inst.cache_area_h == area_h
+	    && std::equal(keep, keep + 4, inst.cache_keep)) {
 		const auto t_present = std::chrono::steady_clock::now();
 		renderer->PresentOverlay(layer, inst.cache_px, inst.cache_py,
 		                         inst.cache_pw, inst.cache_ph);
@@ -2924,15 +3049,27 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 		return;
 	}
 
+	// GPU で描ける描画デバイス (iTVPDialogSinkRenderer) なら、画素を作らずに
+	// 描画命令を渡す (doc/ElementsVectorRendering.md §4)。画面切替の混色と、
+	// フローの次の切替用の複製は画素が要るので、フローは画素の経路のまま
+	iTVPDialogSinkRenderer* sinkr = nullptr;
+	if (UseGpuSink() && !inst.nav && inst.trans_effect.empty())
+		sinkr = dynamic_cast<iTVPDialogSinkRenderer*>(renderer);
+	cycfi::elements::render_sink* sink = nullptr;
+	bool sink_fresh = false;
+	uint32_t* buf = nullptr;
 	const auto t_acquire = std::chrono::steady_clock::now();
-	uint32_t* buf = renderer->AcquireBuffer(layer, w_pixels, h_pixels);
+	if (sinkr) sink = sinkr->BeginLayerSink(layer, w_pixels, h_pixels, sink_fresh);
+	if (!sink) buf = renderer->AcquireBuffer(layer, w_pixels, h_pixels);
 	stats.acquireUs += ElapsedUs(t_acquire);
-	if (!buf) return;
+	if (!buf && !sink) return;
 
 	// 部分再描画 (ElementsDialog.partialRedraw): renderCache 有効時のみ (staging に
 	// 前回フレームが残っている前提)。 描画条件 (デバイス / buffer サイズ /
 	// 配置基準 surface) が前回と一致し、 遷移混色中でない場合に限る。
+	// 命令の経路と画素の経路を切り替えた直後は前回の中身が無いので全面
 	const bool allow_partial = render_cache && partial_redraw
+	    && !sink_fresh && inst.cache_gpu == (sink != nullptr)
 	    && inst.trans_effect.empty()
 	    && inst.cache_valid && inst.cache_device == device
 	    && inst.cache_buf_w == w_pixels && inst.cache_buf_h == h_pixels
@@ -2940,7 +3077,8 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 	    && inst.cache_surf_w == sw && inst.cache_surf_h == sh
 	    && inst.cache_fit == fit
 	    && inst.cache_area_x == area_x && inst.cache_area_y == area_y
-	    && inst.cache_area_w == area_w && inst.cache_area_h == area_h;
+	    && inst.cache_area_w == area_w && inst.cache_area_h == area_h
+	    && std::equal(keep, keep + 4, inst.cache_keep);
 
 	if (!allow_partial && render_cache && partial_redraw && NavLogEnabled()) {
 		// -navlog: 部分再描画を諦めた理由を出す (どの一致条件が崩れたか)。
@@ -2975,6 +3113,7 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 	// かつ非中央 "align" の画面で顕在化。 自動フィット中央の画面は canvas =
 	// 内容実寸でオフセット 0 のため露見しなかった)。 配置は下の manager 側
 	// placement が行う。
+	inst.session->set_render_sink(sink);
 	if (allow_partial) {
 		ok = inst.session->render_to_buffer_partial(buf, w_pixels, h_pixels,
 		                                            0, 0,
@@ -2984,13 +3123,18 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 		                                    0, 0, rect);
 		updated = { 0, 0, w_pixels, h_pixels };
 	}
+	inst.session->set_render_sink(nullptr);
 	stats.rasterUs += ElapsedUs(t_raster);
 	// 実際に矩形限定で描かれたか (セッション側は条件不成立なら全面へ
 	// フォールバックして buffer 全体を返してくる)
 	const bool partial = ok && allow_partial
 	    && !(updated.x == 0 && updated.y == 0
 	         && updated.w == w_pixels && updated.h == h_pixels);
-	if (ok) {
+	if (ok && sink) {
+		raster_count++;
+		stats.rasters++;
+		if (partial) stats.partials++;
+	} else if (ok) {
 		raster_count++;
 		stats.rasters++;
 		if (partial) stats.partials++;
@@ -3020,7 +3164,10 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 		}
 	}
 	const auto t_release = std::chrono::steady_clock::now();
-	if (ok && partial) {
+	if (sink) {
+		// GPU へ描く (命令の経路では転送の代わりにここが GPU の描画を積む)
+		sinkr->EndLayerSink(layer);
+	} else if (ok && partial) {
 		renderer->ReleaseBufferRect(layer, updated.x, updated.y,
 		                            updated.w, updated.h);
 	} else {
@@ -3071,6 +3218,11 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 	int py = area_y + amargin + static_cast<int>((free_y - 2 * amargin) * ay);
 	if (px < area_x) px = area_x;
 	if (py < area_y) py = area_y;
+	// 範囲に収まる大きさのパネルだけ内側へ寄せる (全画面の画面は動かさない)
+	if (content_w <= keep[2] - keep[0])
+		px = std::max(keep[0], std::min(px, keep[2] - content_w));
+	if (content_h <= keep[3] - keep[1])
+		py = std::max(keep[1], std::min(py, keep[3] - content_h));
 	inst.present_scale = fit;
 	inst.present_off_x = static_cast<float>(px);
 	inst.present_off_y = static_cast<float>(py);
@@ -3085,10 +3237,12 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 	inst.cache_surf_w = sw;
 	inst.cache_surf_h = sh;
 	inst.cache_fit = fit;
+	inst.cache_gpu = (sink != nullptr);
 	inst.cache_area_x = area_x;
 	inst.cache_area_y = area_y;
 	inst.cache_area_w = area_w;
 	inst.cache_area_h = area_h;
+	std::copy(keep, keep + 4, inst.cache_keep);
 	inst.cache_px = px;
 	inst.cache_py = py;
 	inst.cache_pw = pw;
@@ -3101,7 +3255,7 @@ void tTVPElementsDialogManager::Impl::RenderInstance(
 }
 
 //---------------------------------------------------------------------------
-// elements ランタイム (ThorVG) を一度でも初期化したか。 終了時の後始末を
+// elements ランタイムを一度でも初期化したか。 終了時の後始末を
 // «使ったときだけ» 走らせるための記録で、 EnsureRuntimeInitialized が立てる。
 //---------------------------------------------------------------------------
 static bool& TVPElementsRuntimeInited()
@@ -3130,6 +3284,7 @@ void em_set_nav_log(bool enable);
 tTVPElementsDialogManager::tTVPElementsDialogManager()
 	: _impl(std::make_unique<Impl>())
 {
+	HostInstallCursorHook();
 	elements_modal::em_set_log_sink(
 		[](const char* line) {
 			// em_logf の行は **UTF-8**。 ttstr(const char*) に渡すと SJIS
@@ -3156,7 +3311,10 @@ tTVPElementsDialogManager::~tTVPElementsDialogManager()
 }
 
 //---------------------------------------------------------------------------
-// 終了時の後始末 — ThorVG を畳む
+// 終了時の後始末 — elements ランタイムを畳む
+//
+// 吉里吉里の既定 (KRKRZ_ELEMENTS_THORVG=OFF) では ThorVG を持たないので、 畳むのは
+// アトラスの画像キャッシュなどだけ。 以下は ThorVG 入りのビルドで要る理由:
 //
 // elements_modal::init() で立てた ThorVG は、 対になる shutdown() を呼ばないと
 // tvg::Initializer::term() に到達せず、 その先の LoaderMgr::term() (「グローバル
@@ -3184,12 +3342,15 @@ void tTVPElementsDialogManager::ShutdownRuntime()
 	_impl->game.layers = false;
 	_impl->DetachGameA11y();
 #ifdef KRKRZ_HAS_A11Y
+#if defined(__ANDROID__)
+	TVPA11yAndroidSetHost(nullptr);
+#endif
 	_impl->a11y_host.reset();   // 読み上げ: OS への口を外す
 #endif
 	elements_modal::shutdown();
 	// 「畳んだ」ことをログに残す。 終了時クラッシュを追うとき、 この行が
 	// 出ているかどうかが最初の切り分けになる。
-	TVPAddLog(TJS_W("ElementsDialog: runtime shut down (ThorVG terminated)"));
+	TVPAddLog(TJS_W("ElementsDialog: runtime shut down"));
 }
 
 //---------------------------------------------------------------------------
@@ -3567,7 +3728,7 @@ static void NavLog(const std::string &msg)
 // pad_icon テーマの自動選択 (setPadTheme("auto"))。
 //   接続中のパッドの系統 (xbox / ps / switch) をそのままテーマにする。
 //   パッドが無い / 判らないときは動作プラットフォームで決める
-//   (Switch 本体なら switch、 PS5 なら ps)。 それ以外 (Windows 等) は
+//   (本体の種類に合わせて switch / ps)。 それ以外 (Windows 等) は
 //   パッドが 1 つでもつながっていれば xbox、 1 つも無ければ keyboard
 //   (パッド無しで Xbox の絵を出しても操作できるキーが判らないため)。
 static bool TVPPadThemeAuto = false;
@@ -3686,15 +3847,93 @@ void tTVPElementsDialogManager::PopDeferScope()
 	if (_impl->paint_depth > 0) --_impl->paint_depth;
 }
 
+// 図形と画像は既定で自前の描画 (CPU で直接塗る) を使う。ThorVG 入りのビルド
+// (KRKRZ_ELEMENTS_THORVG=ON) だけ -elementsraster=thorvg (無ければ環境変数
+// ELEMENTS_RASTER=thorvg) で ThorVG の描画へ戻せる。ThorVG 無しのビルドでは常に自前。
+// Elements の SVG は本体に登録された描き手 (プラグイン) で画素にする。本体は SVG を
+// 描く部品を持たないので、描き手が無ければ SVG は使えない (パッドのアイコンは
+// フォント版になり、JSON の SVG 画像は描かれない)。
+class tTVPElementsVectorImageRasterizer : public cycfi::elements::vector_image_rasterizer
+{
+public:
+	bool available() const override { return TVPHasVectorImageRasterizer(); }
+	bool rasterize(std::uint8_t const* data, std::size_t size, std::string const& ext, float scale,
+		std::vector<std::uint32_t>& pixels, int& w, int& h, float& natural_w, float& natural_h) override
+	{
+		struct Ctx { std::vector<std::uint32_t>* px; int w = 0, h = 0; } ctx{ &pixels };
+		auto alloc = [](void* c, tjs_int aw, tjs_int ah) -> tjs_uint32* {
+			auto* x = static_cast<Ctx*>(c);
+			if (aw <= 0 || ah <= 0 || size_t(aw) * size_t(ah) > (64u << 20)) return nullptr;
+			x->w = aw; x->h = ah;
+			x->px->assign(size_t(aw) * size_t(ah), 0u);
+			return x->px->data();
+		};
+		ttstr e(ext.c_str());
+		tjs_real nw = 0, nh = 0;
+		if (!TVPRasterizeVectorImage(data, tjs_uint(size), e.c_str(), scale, alloc, &ctx, &nw, &nh)) return false;
+		if (ctx.w <= 0 || ctx.h <= 0) return false;
+		w = ctx.w; h = ctx.h;
+		natural_w = float(nw); natural_h = float(nh);
+		return true;
+	}
+};
+
+// 命令の経路 (GPU で描ける描画デバイスのとき) を使うか。既定で使い、-elementsgpu=no で
+// 使わない (画素の経路で描く。見比べ・切り分け用。doc/ElementsVectorRendering.md §2)
+static bool UseGpuSink()
+{
+	static int use = -1;
+	if (use < 0) {
+		use = 1;
+		tTJSVariant v;
+		if (TVPGetCommandLine(TJS_W("-elementsgpu"), &v) && ttstr(v) == TJS_W("no")) use = 0;
+		if (!use) TVPAddLog(TJS_W("Elements: GPU drawing disabled (-elementsgpu=no)"));
+	}
+	return use != 0;
+}
+
+static void ApplyElementsRasterOption()
+{
+	static bool applied = false;
+	if (applied) return;
+	applied = true;
+	bool soft = true;
+#if ELEMENTS_USE_THORVG
+	tTJSVariant v;
+	if (TVPGetCommandLine(TJS_W("-elementsraster"), &v)) {
+		soft = ttstr(v) != TJS_W("thorvg");
+	} else {
+#if defined(__ORBIS__) || defined(__PROSPERO__)
+		const char* sel = nullptr;   // 環境変数の無い SDK (std::getenv が無い)
+#else
+		const char* sel = std::getenv("ELEMENTS_RASTER");
+#endif
+		if (sel && std::strcmp(sel, "thorvg") == 0) soft = false;
+	}
+	if (!soft) TVPAddLog(TJS_W("Elements: shapes and images are drawn with ThorVG (-elementsraster=thorvg)"));
+#endif
+	cycfi::elements::canvas::soft_mode(soft);
+}
+
+bool tTVPElementsDialogManager::FocusRingReported() const
+{
+	if (!FocusRingUserSet && !FocusRingDefaultApplied) return false;
+	return elements_modal::focus_ring_enabled();
+}
+
 void tTVPElementsDialogManager::EnsureRuntimeInitialized()
 {
 	// ELEMENTS_FILE_IO_SUPPORT=OFF でビルドしているため elements 側 default の
 	// null_resource_loader が選ばれている。 最初に Storages-backed loader を
-	// install する (idempotent)。 順序は install → ThorVG init → font register。
+	// install する (idempotent)。 順序は install → ランタイム init → font register。
 	TVPInstallElementsResourceLoader();
 	// 矩形テキスト (text_area) の折返し/禁則/count を本体と同じ
 	// glyphware::layoutBlock に寄せる。
 	TVPInstallElementsBlockTextBackend();
+	TVPInstallElementsGlyphwareTextBackend();
+	ApplyElementsRasterOption();
+	if (!cycfi::elements::get_vector_image_rasterizer())
+		cycfi::elements::set_vector_image_rasterizer(std::make_shared<tTVPElementsVectorImageRasterizer>());
 
 	if (elements_modal::init("", /*load_default_fonts=*/false))
 		TVPElementsRuntimeInited() = true;
@@ -3704,14 +3943,13 @@ void tTVPElementsDialogManager::EnsureRuntimeInitialized()
 	// する (theme.focus_ring_enabled が用意する application-wide スイッチ)。
 	// ただし ElementsDialog.focusRing がスクリプトから明示設定済みならそれを尊重する
 	// (初回画面表示でここが後から走っても上書きしない)。
-	static bool s_theme_tuned = false;
-	if (!s_theme_tuned) {
+	if (!FocusRingDefaultApplied) {
 		if (!FocusRingUserSet) {
 			auto thm = cycfi::elements::get_theme();
 			thm.focus_ring_enabled = false;
 			cycfi::elements::set_theme(thm);
 		}
-		s_theme_tuned = true;
+		FocusRingDefaultApplied = true;
 	}
 
 	static bool s_fonts_loaded = false;
@@ -4104,6 +4342,9 @@ bool tTVPElementsDialogManager::HasPhysicalKeyboard() const
 void tTVPElementsDialogManager::SetLanguage(const ttstr& lang)
 {
 	_impl->language = TtstrToUtf8(lang);
+	// 以後に組み立てる画面の初期言語 (画面 JSON の "lang" より優先)。 組み立てた後で
+	// set_language するのと違い、 locale_variant の id もこの言語の子を指す
+	elements_modal::set_default_language(_impl->language);
 	// 表示中の全インスタンスへ即時適用。 flow (navigator) 側にも覚えさせて、
 	// 画面遷移で作り直された先でも言語が引き継がれるようにする。
 	for (auto& up : _impl->instances) {
@@ -4294,8 +4535,8 @@ void tTVPElementsDialogManager::PaintOverlay(iTVPDrawDevice* device)
 	// 直後に表示されることがあり、その時点では旧デバイス (menu を描いた SDL 等)
 	// がまだ提示中なので旧デバイスにホストされてしまう。 提示デバイスが実際に
 	// 切り替わったこのタイミングで host を追従させ、旧レンダラのレイヤは解放する。
-	// element ツリーは ThorVG の CPU ラスタ出力を各レンダラへアップロードする
-	// 方式でデバイス非依存なので、host 付け替え + 旧レイヤ解放だけで移設できる。
+	// element ツリーは描画結果 (CPU の画素か、GPU で描ける描画アダプタなら描画命令) を
+	// 各レンダラへ渡す方式でデバイス非依存なので、host 付け替え + 旧レイヤ解放だけで移設できる。
 	//
 	// ★ただし移設していいのは「同じ (メイン) ウィンドウ上でデバイスが差し替わ
 	//   った」ときだけ。 Window を 2 枚以上開くと各ウィンドウが毎フレーム別々の

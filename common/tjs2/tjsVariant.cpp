@@ -852,8 +852,10 @@ bool tTJSVariant::GreaterThan(const tTJSVariant &val2) const
 	tTJSVariantString *s1, *s2;
 	s1 = AsString();
 	s2 = val2.AsString();
-	const tjs_char *p1 = *s1;
-	const tjs_char *p2 = *s2;
+	// empty string is held as NULL (tTJSVariantString*); do not call the
+	// conversion operator on it (it dereferences this)
+	const tjs_char *p1 = s1 ? (const tjs_char *)*s1 : NULL;
+	const tjs_char *p2 = s2 ? (const tjs_char *)*s2 : NULL;
 	if(!p1) p1=TJS_W("");
 	if(!p2) p2=TJS_W("");
 	bool res = TJS_strcmp(p1, p2)<0;
@@ -878,8 +880,10 @@ bool tTJSVariant::LittlerThan(const tTJSVariant &val2) const
 	tTJSVariantString *s1, *s2;
 	s1 = AsString();
 	s2 = val2.AsString();
-	const tjs_char *p1 = *s1;
-	const tjs_char *p2 = *s2;
+	// empty string is held as NULL (tTJSVariantString*); do not call the
+	// conversion operator on it (it dereferences this)
+	const tjs_char *p1 = s1 ? (const tjs_char *)*s1 : NULL;
+	const tjs_char *p2 = s2 ? (const tjs_char *)*s2 : NULL;
 	if(!p1) p1=TJS_W("");
 	if(!p2) p2=TJS_W("");
 	bool res = TJS_strcmp(p1, p2)>0;

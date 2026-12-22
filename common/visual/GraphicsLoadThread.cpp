@@ -12,6 +12,7 @@
 #include "MsgIntf.h"
 #include "UtilStreams.h"
 #include "LayerIntf.h"
+#include "TickCount.h"
 
 #include "Application.h"
 #include "BitmapBitsAlloc.h"
@@ -29,8 +30,12 @@ tTVPTmpBitmapImage::~tTVPTmpBitmapImage() {
 		MetaInfo = NULL;
 	}
 }
-tTVPImageLoadCommand::tTVPImageLoadCommand() : owner_(NULL), bmp_(NULL), dest_(NULL), prefetch_only_(false) {}
+tTVPImageLoadCommand::tTVPImageLoadCommand() : owner_(NULL), bmp_(NULL), dest_(NULL), prefetch_only_(false), stream_(NULL) {}
 tTVPImageLoadCommand::~tTVPImageLoadCommand() {
+	if( stream_ ) {
+		stream_->Destruct();
+		stream_ = NULL;
+	}
 	if( owner_ ) {
 		owner_->Release();
 		owner_ = NULL;
@@ -72,7 +77,10 @@ static void TVPLoadGraphicAsync_MetaInfoPushCallback(void *callbackdata, const t
 	tTVPTmpBitmapImage * img = (tTVPTmpBitmapImage *)callbackdata;
 
 	if(!img->MetaInfo) img->MetaInfo = new std::vector<tTVPGraphicMetaInfoPair>();
-	img->MetaInfo->push_back(tTVPGraphicMetaInfoPair(name, value));
+	// ワーカースレッドから呼ばれる。デコーダは名前を static な ttstr (LoadPNG.cpp の
+	// PNG_tag_* 等) から渡すので、そのまま複写するとメインスレッド側の同じ ttstr と
+	// 参照カウントを非 atomic に取り合う。文字列から作り直して独立バッファにする
+	img->MetaInfo->push_back(tTVPGraphicMetaInfoPair(ttstr(name.c_str()), ttstr(value.c_str())));
 }
 //---------------------------------------------------------------------------
 
@@ -106,10 +114,27 @@ tTVPAsyncImageLoader::~tTVPAsyncImageLoader() {
 		LoadedQueue.pop();
 		delete cmd;
 	}
+	while( PrefetchDoneQueue.size() > 0 ) {
+		tTVPImageLoadCommand* cmd = PrefetchDoneQueue.front();
+		PrefetchDoneQueue.pop();
+		delete cmd;
+	}
 }
 void tTVPAsyncImageLoader::ExitRequest() {
 	Terminate();
 	PushCommandQueueEvent.Set();
+}
+void tTVPAsyncImageLoader::StopLoading() {
+	ExitRequest();
+	WaitFor();
+	// キューに残った要求はもう処理されない。InFlight を待っている同期読込みが
+	// タイムアウトまで止まらないよう、全エントリを完了扱いにして外す
+	tTJSCriticalSectionHolder cs(InFlightCS);
+	for( auto &kv : InFlightTable ) {
+		kv.second->done.store(true);
+		kv.second->completeEvent.Set();
+	}
+	InFlightTable.clear();
 }
 void tTVPAsyncImageLoader::Execute() {
 	// プライオリティは最低にする
@@ -142,6 +167,7 @@ bool tTVPAsyncImageLoader::Dispatch( tjs_int message, tjs_int64 /*wparam*/, tjs_
 }
 #endif
 void tTVPAsyncImageLoader::HandleLoadedImage() {
+	ProcessPrefetchDone();
 	bool loading;
 	do {
 		loading = false;
@@ -224,13 +250,34 @@ void tTVPAsyncImageLoader::HandleLoadedImage() {
 	} while(loading);
 }
 //---------------------------------------------------------------------------
-void tTVPAsyncImageLoader::FinalizePrefetchOnWorker( tTVPImageLoadCommand* cmd )
+tjs_int tTVPAsyncImageLoader::ProcessPrefetchDone()
 {
-	// worker スレッドから直接呼ばれる。cache push (TVPGraphicCacheCS で守られている)
-	// と InFlight signal だけ行い、メインスレッドへの通知はしない。
-	// path_ は tjs_string。worker スレッドで独立 ttstr に変換して ttstr API へ渡す。
+	tjs_int n = 0;
+	for(;;) {
+		tTVPImageLoadCommand* cmd = NULL;
+		{
+			tTJSCriticalSectionHolder cs(ImageQueueCS);
+			if( PrefetchDoneQueue.size() == 0 ) break;
+			cmd = PrefetchDoneQueue.front();
+			PrefetchDoneQueue.pop();
+		}
+		FinalizePrefetch(cmd);
+		n++;
+	}
+	return n;
+}
+//---------------------------------------------------------------------------
+void tTVPAsyncImageLoader::FinalizePrefetch( tTVPImageLoadCommand* cmd )
+{
+	// メインスレッドから呼ばれる (HandleLoadedImage / TVPWaitForImagePrefetch)。
+	// cache push と InFlight signal を行う。
 	ttstr path(cmd->path_);
-	if( cmd->result_.length() == 0 && cmd->dest_ && cmd->dest_->buf ) {
+	if( GetTerminated() ) {
+		// 終了要求後はキャッシュへ積まずに捨てる。終了処理が進むとビットマップ生成に
+		// 要るフォント系やキャッシュが後片付けされている可能性がある。
+		// dest_ (デコード済みバッファ) は cmd の破棄で解放される
+		cmd->result_ = TJS_W("prefetch canceled by terminate");
+	} else if( cmd->result_.length() == 0 && cmd->dest_ && cmd->dest_->buf ) {
 		// dest_->buf を tTVPBaseBitmap に詰めて cache push
 		// 注: buf 所有権は SetSizeAndImageBuffer (tTVPBitmap ctor) に移るので
 		//     dest_->buf を NULL にしておく
@@ -325,10 +372,36 @@ void tTVPAsyncImageLoader::PushLoadQueue( iTJSDispatch2 *owner, tTJSNI_Bitmap *b
 	cmd->dest_ = new tTVPTmpBitmapImage();
 	cmd->result_.clear();
 	cmd->prefetch_only_ = false;
+	// ワーカーで開けるのは file:// だけ (TVPIsDecodeTargetFile のコメント参照)。
+	// それ以外のメディア (プラグインの psb:// 等) は開く途中で TJS を実行することが
+	// あるので、ここ (メインスレッド) で中身をメモリへ読み込んでから渡し、
+	// ワーカーはデコードだけを行う。読めなかったときは result_ に入れておき、
+	// ワーカーはデコードせずにそのまま失敗として返す (onLoaded の error)
+	if( !TVPIsCacheTargetFile(nname) ) {
+		try {
+			tTVPStreamHolder holder(nname);
+			iTJSBinaryStream *src = holder.Get();
+			tjs_uint64 size = src->GetSize();
+			tTVPMemoryStream *mem = new tTVPMemoryStream();
+			try {
+				mem->SetSize((tjs_uint)size);
+				TVPStreamSetPosition(src, 0);
+				TVPReadBuffer(src, mem->GetInternalBuffer(), (tjs_uint)size);
+				TVPStreamSetPosition(mem, 0);
+			} catch(...) {
+				mem->Destruct();
+				throw;
+			}
+			cmd->stream_ = mem;
+		} catch(...) {
+			cmd->result_ = TVPFormatMessage(TVPImageLoadError, nname).AsStdString();
+		}
+	}
 	// InFlight 登録 (重複時は既存エントリ流用、completeEvent も共有)。
 	// loadAsync 自体は重複命令でも従来通り独自に decode + bmp attach を行う必要が
 	// あるため、CommandQueue へのプッシュはスキップしない。
-	{
+	// 読込みスレッド停止後は誰も完了させないので登録しない (StopLoading 参照)
+	if( !GetTerminated() ) {
 		tTJSCriticalSectionHolder cs(InFlightCS);
 		tjs_string key = nname.AsStdString();
 		if(InFlightTable.find(key) == InFlightTable.end()) {
@@ -348,9 +421,16 @@ void tTVPAsyncImageLoader::PushLoadQueue( iTJSDispatch2 *owner, tTJSNI_Bitmap *b
 //---------------------------------------------------------------------------
 void tTVPAsyncImageLoader::PrefetchRequest( const ttstr &name )
 {
+	// 読込みスレッド停止後 (終了処理中) は受け付けない。InFlight に積むと
+	// 誰も完了させないので、同期読込みがタイムアウトまで待たされる
+	if( GetTerminated() ) return;
+
 	// cache key は autopath 解決後の物理 path に統一 (TVPLoadGraphic 同期側と整合)。
 	// 同一 file を異なる名前 ("bg.jpg" vs "image/bg.jpg") で要求しても 1 entry に集約される。
 	ttstr nname = TVPResolveCachePath(name);
+
+	// ワーカーで開けるのは file:// だけ (TVPIsDecodeTargetFile のコメント参照)
+	if( !TVPIsCacheTargetFile(nname) ) return;
 
 	// 既にキャッシュ済みなら何もしない
 	if( TVPHasImageCache( nname, glmNormal, 0, 0, TVP_clNone ) ) return;
@@ -458,8 +538,13 @@ void tTVPAsyncImageLoader::LoadingThread() {
 				loading = true;
 				LoadImageFromCommand(cmd);
 				if( cmd->prefetch_only_ ) {
-					// prefetch: worker スレッドで完結 (cache push + InFlight signal)
-					FinalizePrefetchOnWorker(cmd);
+					// prefetch: デコードまでをワーカーで行い、cache への積み込み (tTVPBaseBitmap の
+					// 生成を伴う) はメインスレッドへ回す。InFlight の signal もメインで行う
+					{	// Lock
+						tTJSCriticalSectionHolder cs(ImageQueueCS);
+						PrefetchDoneQueue.push(cmd);
+					}
+					SendToLoadFinish();
 				} else {
 					// loadAsync: メインスレッドへ完了通知して bmp attach + onLoaded 発火
 					{	// Lock
@@ -476,6 +561,8 @@ void tTVPAsyncImageLoader::LoadingThread() {
 void tTVPAsyncImageLoader::LoadImageFromCommand( tTVPImageLoadCommand* cmd ) {
 	// path_ は tjs_string。worker スレッドで独立 ttstr に変換して ttstr API へ渡す。
 	ttstr path(cmd->path_);
+	// メインスレッドで読み込めなかった (PushLoadQueue で result_ 設定済み)
+	if( !cmd->result_.empty() ) return;
 	ttstr ext = TVPExtractStorageExt(path);
 	tTVPGraphicHandlerType* handler = NULL;
 	if(ext == TJS_W("")) {
@@ -485,10 +572,18 @@ void tTVPAsyncImageLoader::LoadImageFromCommand( tTVPImageLoadCommand* cmd ) {
 	}
 	if( handler ) {
 		try {
-			tTVPStreamHolder holder(path);
-			(handler->Load)(handler->FormatData, (void*)cmd->dest_, TVPLoadGraphicAsync_SizeCallback,
-				TVPLoadGraphicAsync_ScanLineCallback, TVPLoadGraphicAsync_MetaInfoPushCallback,
-				holder.Get(), -1, glmNormal );
+			if( cmd->stream_ ) {
+				// file:// 以外: メインスレッドで読み込み済みのメモリをデコードする
+				TVPStreamSetPosition(cmd->stream_, 0);
+				(handler->Load)(handler->FormatData, (void*)cmd->dest_, TVPLoadGraphicAsync_SizeCallback,
+					TVPLoadGraphicAsync_ScanLineCallback, TVPLoadGraphicAsync_MetaInfoPushCallback,
+					cmd->stream_, -1, glmNormal );
+			} else {
+				tTVPStreamHolder holder(path);
+				(handler->Load)(handler->FormatData, (void*)cmd->dest_, TVPLoadGraphicAsync_SizeCallback,
+					TVPLoadGraphicAsync_ScanLineCallback, TVPLoadGraphicAsync_MetaInfoPushCallback,
+					holder.Get(), -1, glmNormal );
+			}
 		} catch(...) {
 			// 例外は全てキャッチ
 			cmd->result_ = TVPFormatMessage(TVPImageLoadError, path).c_str();
@@ -511,12 +606,21 @@ bool TVPWaitForImagePrefetch(const ttstr &nname, tjs_int timeoutMs)
 	if(!entry) return false; // 進行中ではない
 	if(entry->done.load()) return true; // 既に完了済み
 
-	// 完了通知を待つ。timeout は ms 単位。
-	// 完了後に done=true, completeEvent.Set() が worker から行われる。
-	// race のため WaitFor 後に done を再確認する。
-	bool signaled = entry->completeEvent.WaitFor(timeoutMs);
-	if(entry->done.load()) return true;
-	return signaled; // signaled=true でも done=false は通常起きないが安全側
+	// 完了を待つ。timeout は ms 単位。
+	// prefetch の仕上げ (cache への積み込みと done 化) はメインスレッドで行うので、
+	// ここ (メインスレッド) で待つ間も仕上げ待ちを処理しながら短い間隔で確認する。
+	// loadAsync の完了は従来どおりメインの HandleLoadedImage で done 化される
+	tjs_uint64 start = TVPGetTickCount();
+	for(;;) {
+		loader->ProcessPrefetchDone();
+		if(entry->done.load()) return true;
+		tjs_int64 elapsed = (tjs_int64)(TVPGetTickCount() - start);
+		if(timeoutMs > 0 && elapsed >= timeoutMs) return false;
+		tjs_int slice = 5;
+		if(timeoutMs > 0 && timeoutMs - elapsed < slice) slice = (tjs_int)(timeoutMs - elapsed);
+		entry->completeEvent.WaitFor(slice);
+		if(entry->done.load()) return true;
+	}
 }
 //---------------------------------------------------------------------------
 void TVPFlushImagePrefetchQueue()

@@ -281,9 +281,23 @@ private:
 			seek_type = TJS_BS_SEEK_END;
 			break;
 		}
-		tjs_uint64 curpos = decoder->Stream->GetPosition();
-		tjs_uint64 newpos = decoder->Stream->Seek(static_cast<tjs_int64>(offset), seek_type);
-		return curpos != newpos ? 0 : 1;
+		// fseek と同じく成功で 0、失敗で -1 を返す。
+		// vorbisfile は -1 だけを失敗とみなす。以前は「位置が変わらなければ 1」を返していたため
+		// 範囲外へのシーク (末尾ページの granulepos が -1 のファイル等で起きる) が成功扱いになり、
+		// ov_pcm_seek_page の二分探索が終わらずにメインスレッドが止まっていた
+		(void)seek_type;
+		tjs_int64 curpos = static_cast<tjs_int64>(decoder->Stream->GetPosition());
+		tjs_int64 size = static_cast<tjs_int64>(decoder->Stream->GetSize());
+		tjs_int64 target;
+		switch(whence)
+		{
+		case SEEK_CUR: target = curpos + offset; break;
+		case SEEK_END: target = size + offset; break;
+		default:       target = offset; break;
+		}
+		if( target < 0 || target > size ) return -1;
+		tjs_uint64 newpos = decoder->Stream->Seek(target, TJS_BS_SEEK_SET);
+		return newpos == static_cast<tjs_uint64>(target) ? 0 : -1;
 	}
 	int static close_func(void *stream) {
 		tTVPWD_Vorbis * decoder = (tTVPWD_Vorbis*)stream;

@@ -64,6 +64,7 @@ void tTVPSoundEventThread::HandleWake()
 		}
 	}
 
+	tTJSCriticalSectionHolder tickholder(LabelTickCS);
 	if(nearest_next != TVP_TIMEOFS_INVALID_VALUE)
 	{
 		PendingLabelEventExists = true;
@@ -100,7 +101,10 @@ void tTVPSoundEventThread::ReschedulePendingLabelEvent(tjs_int tick)
 	if(tick == TVP_TIMEOFS_INVALID_VALUE) return; // no need to reschedule
 	tjs_uint32 eventtick = TVPGetRoughTickCount32() + tick;
 
-	tTJSCriticalSectionHolder holder(Buffers->GetCriticalSection());
+	// 各 QueueSoundBuffer の BufferCS を持ったまま呼ばれる (PushPlaySample / StartPlay)。
+	// ここで Buffers の CS を取ると、Execute (Buffers CS → 各 Update の BufferCS) と
+	// 取る順が逆になりデッドロックする。予約時刻は専用の末端ロックだけで守る。
+	tTJSCriticalSectionHolder holder(LabelTickCS);
 
 	if(PendingLabelEventExists)
 	{
@@ -127,7 +131,12 @@ void tTVPSoundEventThread::Execute(void)
 			tTJSCriticalSectionHolder holder(Buffers->GetCriticalSection());
 
 			// check PendingLabelEventExists
-			if(PendingLabelEventExists)
+			bool pending;
+			{
+				tTJSCriticalSectionHolder tickholder(LabelTickCS);
+				pending = PendingLabelEventExists;
+			}
+			if(pending)
 			{
 				if(!WndProcToBeCalled)
 				{
@@ -158,9 +167,16 @@ void tTVPSoundEventThread::Execute(void)
 		if(time < TVP_WSB_THREAD_SLEEP_TIME)
 		{
 			tjs_int sleep_time = TVP_WSB_THREAD_SLEEP_TIME - time;
-			if(PendingLabelEventExists)
+			bool pending;
+			tjs_uint nexttick;
 			{
-				tjs_int step_to_next = (tjs_int32)NextLabelEventTick - (tjs_int32)time2;
+				tTJSCriticalSectionHolder tickholder(LabelTickCS);
+				pending = PendingLabelEventExists;
+				nexttick = NextLabelEventTick;
+			}
+			if(pending)
+			{
+				tjs_int step_to_next = (tjs_int32)nexttick - (tjs_int32)time2;
 				if(step_to_next < sleep_time)
 					sleep_time = step_to_next;
 				if(sleep_time < 1) sleep_time = 1;

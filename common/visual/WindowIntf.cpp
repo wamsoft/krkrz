@@ -66,6 +66,7 @@ static tjs_int TVPGetRectMember(iTJSDispatch2 *dsp, const tjs_char *name, tjs_in
 #endif
 
 #include "Application.h"
+#include "ScreenCover.h"
 
 #ifdef KRKRZ_HAS_ELEMENTS
 #include "elements/ElementsDialogManager.h"
@@ -281,6 +282,9 @@ tTJSNI_BaseWindow::Invalidate()
 	// clear all window update events
 	TVPRemoveWindowUpdate((tTJSNI_Window*)this);
 
+	// スクリーンカバーの状態を捨てる
+	TVPRemoveScreenCover(this);
+
 	// sever the primarylayer
 //	if(LayerManager) LayerManager->DetachPrimary();
 
@@ -460,6 +464,7 @@ void tTJSNI_BaseWindow::OnResize()
 void tTJSNI_BaseWindow::OnClick(tjs_int x, tjs_int y)
 {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	TVP_DIALOG_INTERCEPT(ForwardClick(x, y));
 	if(Owner)
 	{
@@ -474,6 +479,7 @@ void tTJSNI_BaseWindow::OnClick(tjs_int x, tjs_int y)
 void tTJSNI_BaseWindow::OnDoubleClick(tjs_int x, tjs_int y)
 {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	TVP_DIALOG_INTERCEPT(ForwardDoubleClick(x, y));
 	if(Owner)
 	{
@@ -489,6 +495,7 @@ void tTJSNI_BaseWindow::OnMouseDown(tjs_int x, tjs_int y, tTVPMouseButton mb,
 	tjs_uint32 flags)
 {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	TVP_DIALOG_INTERCEPT(ForwardMouseDown(x, y, mb, flags));
 	if(Owner)
 	{
@@ -518,7 +525,21 @@ void tTJSNI_BaseWindow::OnMouseUp(tjs_int x, tjs_int y, tTVPMouseButton mb,
 void tTJSNI_BaseWindow::OnMouseMove(tjs_int x, tjs_int y, tjs_uint32 flags)
 {
 	if(!CanDeliverEvents()) return;
-	TVP_DIALOG_INTERCEPT(ForwardMouseMove(x, y, flags));
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
+#ifdef KRKRZ_HAS_ELEMENTS
+	// TVP_DIALOG_INTERCEPT と同じだが、 オーバーレイが受け取った移動でも
+	// ウィンドウのカーソルはその位置のレイヤに合わせる (レイヤへは配らない)。
+	// これが無いと、 オーバーレイ表示中に一度ウィンドウ外へ出たカーソルは
+	// 既定 (矢印) のまま戻らず、 Layer.cursor で指定したカーソルが出ない。
+	if (tTVPElementsDialogManager::Instance().IsActiveOnDevice(GetDrawDevice())) {
+		tTVPElementsDialogManager::Instance().NoteInputWindow(this);
+		if (tTVPElementsDialogManager::Instance().ForwardMouseMove(x, y, flags)) {
+			if (auto *dd = dynamic_cast<tTVPDrawDevice*>(GetDrawDevice()))
+				dd->UpdateMouseCursorAt(x, y);
+			return;
+		}
+	}
+#endif
 	if(Owner)
 	{
 		static ttstr eventname(TJS_W("onMouseMove"));
@@ -533,6 +554,7 @@ void tTJSNI_BaseWindow::OnMouseMove(tjs_int x, tjs_int y, tjs_uint32 flags)
 //---------------------------------------------------------------------------
 void tTJSNI_BaseWindow::OnTouchDown( tjs_real x, tjs_real y, tjs_real cx, tjs_real cy, tjs_uint32 id ) {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	if(Owner)
 	{
 		tTJSVariant arg[5] = { x, y, cx, cy, (tjs_int64)id };
@@ -557,6 +579,7 @@ void tTJSNI_BaseWindow::OnTouchUp( tjs_real x, tjs_real y, tjs_real cx, tjs_real
 //---------------------------------------------------------------------------
 void tTJSNI_BaseWindow::OnTouchMove( tjs_real x, tjs_real y, tjs_real cx, tjs_real cy, tjs_uint32 id ) {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	if(Owner)
 	{
 		tTJSVariant arg[5] = { x, y, cx, cy, (tjs_int64)id };
@@ -569,6 +592,7 @@ void tTJSNI_BaseWindow::OnTouchMove( tjs_real x, tjs_real y, tjs_real cx, tjs_re
 //---------------------------------------------------------------------------
 void tTJSNI_BaseWindow::OnPointerDown( tjs_int type, tjs_real x, tjs_real y, tjs_real cx, tjs_real cy, tjs_uint32 flags, tjs_uint32 id ) {
 	if( !CanDeliverEvents() ) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	if( Owner )
 	{
 		tTJSVariant arg[7] = { type, x, y, cx, cy, (tjs_int64)flags, (tjs_int64)id };
@@ -579,6 +603,7 @@ void tTJSNI_BaseWindow::OnPointerDown( tjs_int type, tjs_real x, tjs_real y, tjs
 //---------------------------------------------------------------------------
 void tTJSNI_BaseWindow::OnPointerMove( tjs_int type, tjs_real x, tjs_real y, tjs_real cx, tjs_real cy, tjs_uint32 flags, tjs_uint32 id ) {
 	if( !CanDeliverEvents() ) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	if( Owner )
 	{
 		tTJSVariant arg[7] = { type, x, y, cx, cy, (tjs_int64)flags, (tjs_int64)id };
@@ -599,6 +624,7 @@ void tTJSNI_BaseWindow::OnPointerUp( tjs_int type, tjs_real x, tjs_real y, tjs_r
 //---------------------------------------------------------------------------
 void tTJSNI_BaseWindow::OnTouchScaling( tjs_real startdist, tjs_real curdist, tjs_real cx, tjs_real cy, tjs_int flag ) {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	if(Owner)
 	{
 		tTJSVariant arg[5] = { startdist, curdist, cx, cy, flag };
@@ -611,6 +637,7 @@ void tTJSNI_BaseWindow::OnTouchScaling( tjs_real startdist, tjs_real curdist, tj
 //---------------------------------------------------------------------------
 void tTJSNI_BaseWindow::OnTouchRotate( tjs_real startangle, tjs_real curangle, tjs_real dist, tjs_real cx, tjs_real cy, tjs_int flag ) {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	if(Owner)
 	{
 		tTJSVariant arg[6] = { startangle, curangle, dist, cx, cy, flag };
@@ -623,6 +650,7 @@ void tTJSNI_BaseWindow::OnTouchRotate( tjs_real startangle, tjs_real curangle, t
 //---------------------------------------------------------------------------
 void tTJSNI_BaseWindow::OnMultiTouch() {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	if(Owner)
 	{
 		static ttstr eventname(TJS_W("onMultiTouch"));
@@ -669,6 +697,7 @@ void tTJSNI_BaseWindow::OnMouseLeave()
 void tTJSNI_BaseWindow::OnKeyDown(tjs_uint key, tjs_uint32 shift)
 {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	TVP_DIALOG_INTERCEPT(ForwardKeyDown(key, shift));
 	if(Owner)
 	{
@@ -700,6 +729,7 @@ void tTJSNI_BaseWindow::OnKeyPress(tjs_char key)
 	// 加えてサロゲート合成した文字列で onTextInput も併発する (新イベント系)。
 	// SDL 経路はこの関数を通らず OnTextInput のみが呼ばれる (一斉移行済み)。
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	TVP_DIALOG_INTERCEPT(ForwardKeyPress(key));
 	if(Owner)
 	{
@@ -758,6 +788,7 @@ void tTJSNI_BaseWindow::OnTextInput(const ttstr & text)
 	// (Layer.onKeyPress) 経路で互換配送する (iTVPDrawDevice / LayerTreeOwner の
 	// vtable を変えないため。 Layer.onTextInput の新設は DrawDevice ABI 拡張時)。
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	if(text.IsEmpty()) return;
 #ifdef KRKRZ_HAS_ELEMENTS
 	{
@@ -790,6 +821,7 @@ void tTJSNI_BaseWindow::OnMouseWheel(tjs_uint32 shift, tjs_int delta,
 	tjs_int x, tjs_int y)
 {
 	if(!CanDeliverEvents()) return;
+	if(TVPIsScreenCoverBlockingInput(this)) return; // スクリーンカバーが入力を止めている
 	TVP_DIALOG_INTERCEPT(ForwardMouseWheel(shift, delta, x, y));
 	if(Owner)
 	{
@@ -1706,6 +1738,18 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/onFileDrop)
 }
 TJS_END_NATIVE_METHOD_DECL(/*func. name*/onFileDrop)
 //----------------------------------------------------------------------
+TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/onScreenCoverDone)
+{
+	TJS_GET_NATIVE_INSTANCE(/*var. name*/_this, /*var. type*/tTJSNI_Window);
+
+	TVP_ACTION_INVOKE_BEGIN(1, "onScreenCoverDone", objthis);
+	TVP_ACTION_INVOKE_MEMBER("opacity");
+	TVP_ACTION_INVOKE_END(tTJSVariantClosure(objthis, objthis));
+
+	return TJS_S_OK;
+}
+TJS_END_NATIVE_METHOD_DECL(/*func. name*/onScreenCoverDone)
+//----------------------------------------------------------------------
 TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/onCloseQuery)
 {
 	TJS_GET_NATIVE_INSTANCE(/*var. name*/_this, /*var. type*/tTJSNI_Window);
@@ -2314,6 +2358,87 @@ TJS_BEGIN_NATIVE_PROP_DECL(viewportBgColor)
 	TJS_END_NATIVE_PROP_SETTER
 }
 TJS_END_NATIVE_PROP_DECL(viewportBgColor)
+//----------------------------------------------------------------------
+// screenCover: ウィンドウ全体に重ねる単色 (common/visual/ScreenCover.h)
+//   get: %[ color, opacity (今の値), blockInput, fading, snapshot ]
+//   set: %[ color, opacity, blockInput ] (書いた項目だけ変える。即時。フェード中なら打ち切る)
+//        %[ snapshot: true (, opacity (既定 255), blockInput) ] で今の画面の静止画で覆う
+TJS_BEGIN_NATIVE_PROP_DECL(screenCover)
+{
+	TJS_BEGIN_NATIVE_PROP_GETTER
+	{
+		TJS_GET_NATIVE_INSTANCE(_this, tTJSNI_Window);
+		tjs_uint32 rgb; tjs_int opacity; bool block, fading, snapshot;
+		TVPGetScreenCoverState(_this, rgb, opacity, block, fading, snapshot);
+		iTJSDispatch2 *dic = TJSCreateDictionaryObject();
+		tTJSVariant v;
+		v = (tjs_int64)rgb;        dic->PropSet(TJS_MEMBERENSURE, TJS_W("color"), NULL, &v, dic);
+		v = (tjs_int)opacity;      dic->PropSet(TJS_MEMBERENSURE, TJS_W("opacity"), NULL, &v, dic);
+		v = (tjs_int)(block ? 1 : 0);  dic->PropSet(TJS_MEMBERENSURE, TJS_W("blockInput"), NULL, &v, dic);
+		v = (tjs_int)(fading ? 1 : 0); dic->PropSet(TJS_MEMBERENSURE, TJS_W("fading"), NULL, &v, dic);
+		v = (tjs_int)(snapshot ? 1 : 0); dic->PropSet(TJS_MEMBERENSURE, TJS_W("snapshot"), NULL, &v, dic);
+		*result = tTJSVariant(dic, dic);
+		dic->Release();
+		return TJS_S_OK;
+	}
+	TJS_END_NATIVE_PROP_GETTER
+	TJS_BEGIN_NATIVE_PROP_SETTER
+	{
+		TJS_GET_NATIVE_INSTANCE(_this, tTJSNI_Window);
+		if(param->Type() != tvtObject || !param->AsObjectNoAddRef()) return TJS_E_INVALIDPARAM;
+		iTJSDispatch2 *dic = param->AsObjectNoAddRef();
+		tjs_int64 rgb = -1;
+		tjs_int opacity = -1, block = -1;
+		tTJSVariant v;
+		if(TJS_SUCCEEDED(dic->PropGet(0, TJS_W("color"), NULL, &v, dic)) && v.Type() != tvtVoid)
+			rgb = (tjs_int64)(tjs_uint32)(tjs_int64)v;
+		if(TJS_SUCCEEDED(dic->PropGet(0, TJS_W("opacity"), NULL, &v, dic)) && v.Type() != tvtVoid)
+			opacity = std::max<tjs_int>(0, (tjs_int)v);
+		if(TJS_SUCCEEDED(dic->PropGet(0, TJS_W("blockInput"), NULL, &v, dic)) && v.Type() != tvtVoid)
+			block = v.operator bool() ? 1 : 0;
+		if(TJS_SUCCEEDED(dic->PropGet(0, TJS_W("snapshot"), NULL, &v, dic)) && v.Type() != tvtVoid && v.operator bool()) {
+			// 今の画面の静止画で覆う (color は使わない)
+			if(block >= 0) TVPSetScreenCover(_this, -1, -1, block);
+			TVPSnapshotScreenCover(_this, opacity >= 0 ? opacity : 255);
+			return TJS_S_OK;
+		}
+		TVPSetScreenCover(_this, rgb, opacity, block);
+		return TJS_S_OK;
+	}
+	TJS_END_NATIVE_PROP_SETTER
+}
+TJS_END_NATIVE_PROP_DECL(screenCover)
+//----------------------------------------------------------------------
+// fadeScreenCover(opacity, ms [, color [, blockInput]])
+//   今の不透明度から opacity (0..255) まで ms ミリ秒でフェードする。終わると onScreenCoverDone
+TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/fadeScreenCover)
+{
+	TJS_GET_NATIVE_INSTANCE(_this, tTJSNI_Window);
+	if(numparams < 2) return TJS_E_BADPARAMCOUNT;
+	tjs_int opacity = (tjs_int)*param[0];
+	tjs_int ms = (tjs_int)*param[1];
+	tjs_int64 rgb = -1;
+	if(numparams >= 3 && param[2]->Type() != tvtVoid) rgb = (tjs_int64)(tjs_uint32)(tjs_int64)*param[2];
+	if(numparams >= 4 && param[3]->Type() != tvtVoid)
+		TVPSetScreenCover(_this, -1, -1, param[3]->operator bool() ? 1 : 0);
+	TVPFadeScreenCover(_this, opacity, ms, rgb);
+	return TJS_S_OK;
+}
+TJS_END_NATIVE_METHOD_DECL(/*func. name*/fadeScreenCover)
+//----------------------------------------------------------------------
+// snapshotScreenCover([opacity = 255])
+//   今の画面 (レイヤ + Elements の overlay) の静止画で覆う。続けて fadeScreenCover(0, ms) で
+//   消すと、その間に下で切り替えた画面へのクロスフェードになる。DrawDevice が対応していなければ false
+TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/snapshotScreenCover)
+{
+	TJS_GET_NATIVE_INSTANCE(_this, tTJSNI_Window);
+	tjs_int opacity = 255;
+	if(numparams >= 1 && param[0]->Type() != tvtVoid) opacity = (tjs_int)*param[0];
+	const bool ok = TVPSnapshotScreenCover(_this, opacity);
+	if(result) *result = (tjs_int)(ok ? 1 : 0);
+	return TJS_S_OK;
+}
+TJS_END_NATIVE_METHOD_DECL(/*func. name*/snapshotScreenCover)
 //----------------------------------------------------------------------
 // setViewportWallpaper(image [, fit="cover" [, alignX=0.5 [, alignY=0.5]]])
 //   image: ストレージ名 (文字列) または Layer / Bitmap オブジェクト。

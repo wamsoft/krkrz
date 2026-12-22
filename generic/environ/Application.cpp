@@ -79,6 +79,53 @@ tTVPApplication::~tTVPApplication() {
 	}
 }
 
+/**
+ * 画像読込みスレッドを止める
+ *
+ * ワーカーは先読み結果からビットマップを作ってキャッシュへ積むので、
+ * フォント系 (TVPFontSystem) やキャッシュを後片付けする
+ * TVPUninitScriptEngine / TVPCauseAtExit より前に止めておく必要がある。
+ * デストラクタまで動かしておくと、終了要求の時点で処理中だった先読みが
+ * 破棄済みの TVPFontSystem を参照して落ちる。
+ * Win32 版は従来から TVPSystemUninit の前にローダーを破棄している。
+ *
+ * ここでは破棄せず止めるだけにする。破棄するとイベントハンドラの登録解除
+ * (event_handlers_mutex_) を伴い、イベント配信中 (DispatchAppEvent が
+ * ロックを持ったまま) に TVPSystemUninit へ入った場合にロックが二重になる。
+ */
+void tTVPApplication::StopImageLoadThread() {
+	if(image_load_thread_) {
+		try {
+			image_load_thread_->StopLoading();
+		} catch(...) {
+			// ignore errors
+		}
+	}
+}
+
+/**
+ * ファイルキャッシュのスレッドを止める
+ *
+ * キャッシュのスレッドは要求されたファイルを読んで、ファイルキャッシュ用の
+ * アロケータ (FileAllocator) から取った領域へ積む。終了処理はアロケータや
+ * ストレージ系を後片付けするので、画像読込みスレッドと同じく先に止めておく
+ * (デストラクタまで動かしておくと、後片付けの最中に読込みが続きうる)。
+ * スレッドは 1 ファイル読み終えるごとに終了要求を見るので、待つのは
+ * 読込み中の 1 ファイルぶんだけ。
+ * イベントハンドラの登録を持たないので、止めた後の破棄はデストラクタに任せる
+ * (StopImageLoadThread と揃える)。
+ */
+void tTVPApplication::StopFileCacheThread() {
+	if(file_cache_thread_) {
+		try {
+			file_cache_thread_->ExitRequest();
+			file_cache_thread_->WaitFor();
+		} catch(...) {
+			// ignore errors
+		}
+	}
+}
+
 // -------------------------------------------------------------------
 // アプリシステム側からの制御
 // -------------------------------------------------------------------
@@ -233,8 +280,8 @@ bool tTVPApplication::InitializeApplication()
 		// アーカイブデリミタ、msgmap.tjsの実行 と言った初期化処理
 		TVPInitializeBaseSystems();
 
-		// -userconf 付きで起動されたらブラウザで設定画面を開き、ゲームは起動しない
-		// (UserConfig.h。デスクトップのみ。KRKRZ_USERCONF_WEB が無いビルドでは何もしない)
+		// -userconf 付きで起動されたら設定画面を開き、ゲームは起動しない
+		// (UserConfig.h。デスクトップのみ)
 		if (TVPExecuteUserConfig()) {
 			TVPSetUserConfigExitFlag(true);
 			return false; // SDL_AppInit 側で SDL_APP_SUCCESS として扱う

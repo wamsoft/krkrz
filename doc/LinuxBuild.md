@@ -66,9 +66,6 @@ Windows からは `deckbuild.ps1` (WSL 経由で同スクリプトを呼ぶ) が
   `docker run --rm -v $PWD/bin:/b deckbuild-sniper chown -R $(id -u):$(id -g) /b`
 - ホストでそのまま起動できる (同梱 SDL3 は RPATH で解決、下記「既知の注意点」)。
   Wayland セッションでは `WAYLAND_DISPLAY` を渡す
-- 画面 (コンポジタ) がスリープ中に Wayland で起動すると、SDL3 の初期化
-  (`Wayland_ShowCursor`) で segfault する。ビルドの問題ではないので、画面を
-  復帰させてから実行する
 
 - ビルドツリー (`build/x64-linux`) は docker named volume 上
   (bind mount の遅い I/O 回避)。ホストからは見えない
@@ -108,6 +105,35 @@ readelf -d <exe> | grep -E "NEEDED|RPATH"
 再確認 (2026-10-06, Linux ホスト docker): krkrz 本体 GLIBC_2.30 / プラグイン・libSDL3 とも ≤ 2.31、GLIBCXX 依存なし。
 ホスト (Wayland) で `-demotest -demotestcap` 全 24 シーン ok。
 Steam Deck 実機のネイティブ実行 / sniper コンテナ実行の両方で動作確認済み。
+
+### libgcc_s.so.1 への依存 (2026-10-27〜)
+
+exe と共有プラグインは **`libgcc_s.so.1` を NEEDED に持つ**。libstdc++ は従来どおり静的
+(GLIBCXX 依存なし) だが、例外の巻き戻し処理 (libgcc の unwinder) だけは共有の
+`libgcc_s.so.1` に一本化している。どの glibc 環境 (Steam ランタイム・SteamOS を含む) にも
+あるライブラリで、要求するシンボル版は `GCC_4.2.0` まで (sniper の libgcc_s は `GCC_7.0.0` まで持つ)。
+
+理由: sniper SDK の gcc-14 は libgcc を常に静的にリンクする (`-shared-libgcc` も効かない) ので、
+exe と各プラグインが unwinder の複製を 1 組ずつ持っていた。プラグインのフレームを越える例外
+(例: プラグインが本体の `TVPThrowExceptionMessage` を呼んで投げる、`Scripts.evalJSONStorage` の
+読み込み失敗など) では、exe の unwinder がプラグインの personality を呼び、それがプラグイン側の
+複製の `_Unwind_SetGR` で exe 側のコンテキストを触って **abort** していた (try / catch で
+囲んでも catch に届かない)。`libgcc_s.so.1` を直接リンクする指定は本体の `CMakeLists.txt` と
+`tp_stub/krkrz.cmake` (`krkrz_plugin()`) にある。独自の CMake でプラグインを作る場合は
+`-Wl,--push-state,--no-as-needed -l:libgcc_s.so.1 -Wl,--pop-state` を足すこと。
+
+```bash
+# 確認: unwinder が共有側から来ていること / 例外がプラグインを越えて捕まること
+readelf -d <exe> plugin/*.so | grep -c libgcc_s   # exe とプラグインの数だけ出る
+nm <exe> | grep -c " [Tt] _Unwind_RaiseException" # 0 (複製を持たない)
+objdump -T <exe> plugin/*.so | grep -o "GCC_[0-9.]*" | sort -Vu | tail -1   # GCC_4.2.0
+```
+
+2026-10-27 に sniper コンテナで確認: `Scripts.evalJSONStorage("無いファイル")` の例外が catch に
+届く (修正前は `Aborted`)、プラグイン 26 本すべてが `libgcc_s.so.1` を NEEDED に持つ、
+GLIBC ≤ 2.30・GLIBCXX 依存なしは維持、`-demotest` 全 24 シーン ok (offscreen)。
+同日 Steam Deck 実機 (SteamOS 3.8.16、ネイティブ実行) でも `-demotest -demotestcap` 全 24 シーン ok、
+例外が catch に届くことを確認。
 
 ### 既知の注意点
 

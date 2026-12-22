@@ -103,7 +103,7 @@ var GALLERY_PAGES = [
         '%[ content : %[ type : "margin", padding : [ 8, 16, 8, 8 ],',
         '   child : %[ type : "vtile", children : [',
         '     %[ type : "group", title : "group — 枠 + タイトル (中は htile)",',
-        '        child : %[ type : "margin", padding : [ 10, 26, 10, 10 ],',
+        '        child : %[ type : "margin", padding : [ 10, 36, 10, 10 ],',
         '          child : %[ type : "htile", children : [',
         '            %[ type : "button", id : "g1", text : "1/3" ],',
         '            %[ type : "hspacer", width : 8 ],',
@@ -218,7 +218,7 @@ var GALLERY_PAGES = [
         '        vars_on_focus : %[ desc : "説明: 最終決戦の地。引き返せない" ] ],',
         '     %[ type : "vspacer", height : 12 ],',
         '     %[ type : "group", title : "説明欄 (text_var で自動更新)",',
-        '        child : %[ type : "margin", padding : [ 10, 26, 10, 10 ],',
+        '        child : %[ type : "margin", padding : [ 10, 36, 10, 10 ],',
         '          child : %[ type : "label", text_var : "desc" ] ] ]',
         '   ] ]',
         '] ]'

@@ -468,4 +468,11 @@
 #define IDS_TVP_LICENSE_LIST_HEADER                                                10464
 #define IDS_TVP_LICENSE_LIST_FOOTER                                                10465
 #define IDS_TVP_LICENSE_NOT_FOUND                                                  10466
+#define IDS_TVP_BOOT_FAILED_TITLE                                                  10467
+#define IDS_TVP_BOOT_FAILED_LEAD                                                   10468
+#define IDS_TVP_BOOT_FAILED_CODE                                                   10469
+#define IDS_TVP_BOOT_FAILED_REPORT                                                 10470
+#define IDS_TVP_BOOT_HINT_SDLINIT                                                  10471
+#define IDS_TVP_BOOT_HINT_WINDOW                                                   10472
+#define IDS_TVP_BOOT_HINT_RENDERER                                                 10473
 #endif

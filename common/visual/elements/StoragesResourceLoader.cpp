@@ -18,10 +18,6 @@
 #include <elements_modal/modal.h>   // refresh_mem_image (registerImage 差替時の即時反映)
 #include "ElementsDialogManager.h"  // InvalidateOverlays (renderCache への再描画要求)
 
-// ThorVG: Text::info() で読込み済みフォントから embedded family / style 名を
-// 取り出す。 元データの再パース無しで、 ロード時 ThorVG が掴んだ FT_Face の
-// 情報をそのまま返してくれる API (Experimental)。
-#include <thorvg.h>
 
 #include <algorithm>
 #include <cctype>

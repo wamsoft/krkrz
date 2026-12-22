@@ -1,1 +1,1 @@
-perl create_word_map.pl > ..\tjsDateWordMap.cc
+python create_word_map.py > ..\tjsDateWordMap.cc

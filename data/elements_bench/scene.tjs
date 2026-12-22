@@ -502,9 +502,8 @@ class ElementsBenchScene extends DemoScene
             var lines = [];
             lines.add(I18n.t("elements_bench.st.scen", scenario, scenarioName(scenario)));
             lines.add("renderCache=" + (ElementsDialog.renderCache ? "ON" : "OFF")
-                    + "  renderScale=" + fmt1(ElementsDialog.renderScale)
-                    + "  renderCount=" + ElementsDialog.renderCount);
-            lines.add("");
+                    + "  renderScale=" + fmt1(ElementsDialog.renderScale));
+            lines.add("renderCount=" + ElementsDialog.renderCount);
             lines.add(I18n.t("elements_bench.st.frames", "" + dF, fmt1(dF * 1000.0 / wallMs)));
             lines.add(I18n.t("elements_bench.st.rasters", "" + dR, fmt1(dR * 1000.0 / wallMs)));
             lines.add(I18n.t("elements_bench.st.cached", "" + dC));
@@ -581,11 +580,13 @@ class ElementsBenchScene extends DemoScene
         var s = stage;
         s.fillRect(SX, SY, SW, SH, 0xff20283a);
         s.font.face = ""; s.font.height = 18; s.font.bold = false;
+        s.setClip(SX, SY, SW, SH);   // 枠からはみ出した文字は次の塗りつぶしで消えない
         var y = SY + 12;
         for (var i = 0; i < lines.count; i++) {
             if (lines[i] != "") s.drawText(SX + 16, y, lines[i], 0xe8ecf4, 255);
             y += 24;
         }
+        s.setClip();
         s.update();
     }
 

@@ -99,6 +99,17 @@ void TJS_INTF_METHOD tTVPSDLOGLDrawDevice::Show()
 	// Layer 合成完了直後 + memoverlay の前に Elements ダイアログを上に貼る
 	PresentDialogOverlay();
 
+	// 静止画のスクリーンカバーを撮る描画 (CaptureScreenCoverSnapshot) はここまで。
+	// 覆いもデバッグ用の表示も描かず、Swap もしない
+	if (SnapshotPass) {
+		SnapshotOK = ScreenCoverGL.CaptureSnapshot(SurfaceWidth, SurfaceHeight);
+		return;
+	}
+
+	// スクリーンカバー (Window.screenCover)。Elements の overlay より手前、
+	// デバッグ用の表示より奥 (common/visual/ScreenCover.h)
+	ScreenCoverGL.Render(Window, SurfaceWidth, SurfaceHeight);
+
 	// memoverlay の OpenGL 直接版描画 + 計測値更新 + log 出力。
 	// SDL_Renderer 不在経路用に font 8x8 embed + shader/VBO で実装した独自描画。
 	// SDLDrawDevice (SDL_Renderer 経路) は引き続き TVPRenderMemoryOverlay(renderer)。
@@ -127,6 +138,22 @@ void TJS_INTF_METHOD tTVPSDLOGLDrawDevice::Show()
 	GLContext->Swap();
 }
 
+//---------------------------------------------------------------------------
+// 静止画のスクリーンカバー: Show() を「覆いの手前まで」描かせ、フレームバッファを写す
+bool tTVPSDLOGLDrawDevice::CaptureScreenCoverSnapshot()
+{
+	if (!GLContext) return false;
+	SnapshotPass = true;
+	SnapshotOK = false;
+	try {
+		Show();
+	} catch (...) {
+		SnapshotPass = false;
+		throw;
+	}
+	SnapshotPass = false;
+	return SnapshotOK;
+}
 //---------------------------------------------------------------------------
 void tTVPSDLOGLDrawDevice::DestroyTexture()
 {
@@ -181,7 +208,7 @@ void tTVPSDLOGLDrawDevice::CreateTexture()
 //---------------------------------------------------------------------------
 // DestRect はウィンドウの inner サイズ (論理サーフェス) 座標で来る。 GL 側は
 // glViewport も dialog も実フレームバッファ基準なので、 両者が食い違う環境
-// (常にフルスクリーンで実フレームバッファがディスプレイ解像度になる PS5 等)
+// (常にフルスクリーンで実フレームバッファがディスプレイ解像度になる一部の家庭用機等)
 // では実サイズへ換算してから使う。 一致する環境では素通し。
 //---------------------------------------------------------------------------
 tTVPRect tTVPSDLOGLDrawDevice::ToPhysicalRect(const tTVPRect &r, int physW, int physH) const
@@ -258,6 +285,7 @@ void tTVPSDLOGLDrawDevice::DoneContext()
 	tTVPElementsDialogManager::Instance().UnregisterDialogHost(this);
 	DialogRenderer.reset();
 #endif
+	ScreenCoverGL.Release();
 
 	DestroyTexture();
 	// ビューポート壁紙テクスチャを context 解放前に破棄。

@@ -25,6 +25,10 @@ extern const ttstr &TVPGetDefaultFaceNames();
 extern bool TVPRetryDefaultFontName();
 // OS のフォントを名前だけ遅延登録する (ファイルは開かない。 generic のみ実装)
 extern void TVPRegisterSystemFontsLazily( FontSystem& fs );
+// FreeType に読み込み済みの face 名の書体番号 (FreeType.cpp)。 無ければ -1
+extern tjs_int TVPGetFreeTypeFaceIndex( const tjs_string& storage, const tjs_string& facename );
+// 読み込み済みファイルの書体に別名を付ける (FreeType.cpp)。 その書体が無ければ false
+extern bool TVPAddFreeTypeFaceAlias( const tjs_string& storage, tjs_int faceIndex, const tjs_string& alias );
 
 void FontSystem::InitFontNames() {
 	// enumlate all fonts
@@ -115,16 +119,22 @@ void FontSystem::LoadFontMetadata() {
 		}
 		const bool hasVar = !axesSpec.empty() || !instName.empty();
 
-		LazyFontFiles[ famName ] = storage;
-		LazyFontStorageAll[ famName ] = storage;   // 永続 (erase されない)
+		// .ttc 内の書体番号 (任意)
+		LazyFontSource source{ storage, -1 };
+		const picojson::value& fidx = fv.get("faceIndex");
+		if( fidx.is<double>() && fidx.get<double>() >= 0 )
+			source.faceIndex = (tjs_int)fidx.get<double>();
+
+		LazyFontFiles[ famName ] = source;
+		LazyFontStorageAll[ famName ] = source;   // 永続 (erase されない)
 		if( hasVar ) LazyFontVariations[ famName ] = { axesSpec, instName };
 		const picojson::value& al = fv.get("aliases");
 		if( al.is<picojson::array>() ) {
 			for( const auto& a : al.get<picojson::array>() )
 				if( a.is<std::string>() ) {
 					tjs_string aliasName = ttstr( a.get<std::string>().c_str() ).AsStdString();
-					LazyFontFiles[ aliasName ] = storage;
-					LazyFontStorageAll[ aliasName ] = storage;
+					LazyFontFiles[ aliasName ] = source;
+					LazyFontStorageAll[ aliasName ] = source;
 					if( hasVar ) LazyFontVariations[ aliasName ] = { axesSpec, instName };
 				}
 		}
@@ -137,21 +147,31 @@ bool FontSystem::EnsureLazyFontLoaded( const tjs_string &name ) {
 	InitFontNames();
 	auto it = LazyFontFiles.find( name );
 	if( it == LazyFontFiles.end() ) return false;
-	tjs_string storage = it->second;
+	LazyFontSource source = it->second;
 	LazyFontFiles.erase( it );  // 一度だけ試行
 	try {
-		AddExtraFont( storage, nullptr );  // 実 family 名で TVPFontNames へ登録される
+		AddExtraFont( source.storage, nullptr );  // 実 family 名で TVPFontNames へ登録される
 	} catch( ... ) { return false; }
-	return FontExists( name );
+	if( FontExists( name ) ) return true;
+	// 登録名がファイル内の face 名 (英語名) と違う場合 (OS の地域名 "メイリオ" 等)。
+	// 書体番号が分かっていれば、 その書体に登録名を別名として付ける
+	if( source.faceIndex >= 0 &&
+		TVPAddFreeTypeFaceAlias( source.storage, source.faceIndex, name ) ) {
+		AddFont( name );
+		return true;
+	}
+	return false;
 }
 //---------------------------------------------------------------------------
-bool FontSystem::GetLazyFontStorage( const tjs_string& name, tjs_string& storage ) const {
+bool FontSystem::GetLazyFontStorage( const tjs_string& name, tjs_string& storage,
+                                     tjs_int* faceIndex ) const {
 	// 永続マップ (LazyFontStorageAll) を参照する。EnsureLazyFontLoaded が
 	// LazyFontFiles から erase 済みでも name->storage は引ける (FreeType が先に
 	// 遅延ロードしたフォントを glyphware も同じストレージで開けるようにするため)。
 	auto it = LazyFontStorageAll.find( name );
 	if( it == LazyFontStorageAll.end() ) return false;
-	storage = it->second;
+	storage = it->second.storage;
+	if( faceIndex ) *faceIndex = it->second.faceIndex < 0 ? 0 : it->second.faceIndex;
 	return true;
 }
 //---------------------------------------------------------------------------
@@ -164,9 +184,10 @@ bool FontSystem::GetLazyFontVariations( const tjs_string& name, tjs_string& axes
 	return true;
 }
 //---------------------------------------------------------------------------
-void FontSystem::RegisterLazyFont( const tjs_string& name, const tjs_string& storage ) {
-	LazyFontFiles[ name ] = storage;
-	LazyFontStorageAll[ name ] = storage;
+void FontSystem::RegisterLazyFont( const tjs_string& name, const tjs_string& storage,
+                                   tjs_int faceIndex ) {
+	LazyFontFiles[ name ] = { storage, faceIndex };
+	LazyFontStorageAll[ name ] = { storage, faceIndex };
 	RefreshDefaultFontIfUnresolved();
 }
 //---------------------------------------------------------------------------
@@ -177,9 +198,10 @@ void FontSystem::RefreshDefaultFontIfUnresolved() {
 	if( TVPRetryDefaultFontName() ) DefaultFont.Face = TVPGetDefaultFaceNames();
 }
 //---------------------------------------------------------------------------
-void FontSystem::EnumerateLazyFontStorages( std::vector<std::pair<tjs_string, tjs_string>>& out ) const {
+void FontSystem::EnumerateLazyFontStorages( std::vector<std::pair<tjs_string, tjs_int>>& out ) const {
 	out.reserve( out.size() + LazyFontStorageAll.size() );
-	for( const auto& kv : LazyFontStorageAll ) out.emplace_back( kv.first, kv.second );
+	for( const auto& kv : LazyFontStorageAll )
+		out.emplace_back( kv.second.storage, kv.second.faceIndex < 0 ? 0 : kv.second.faceIndex );
 }
 //---------------------------------------------------------------------------
 void FontSystem::AddFont( const tjs_string& name ) {
@@ -274,7 +296,8 @@ void FontSystem::AddExtraFont( const tjs_string& storage, std::vector<ttstr>* fa
 			AddFont( *i );
 			// 実行時登録 (Font.addFont) / bundled 登録したフォントの name->storage を
 			// 永続マップへ記録し、glyphware など別経路が名前で解決できるようにする。
-			LazyFontStorageAll[ *i ] = storage;
+			// .ttc は 1 ファイルから複数の名前が来るので、 名前ごとの書体番号も残す
+			LazyFontStorageAll[ *i ] = { storage, TVPGetFreeTypeFaceIndex( storage, *i ) };
 		}
 		RefreshDefaultFontIfUnresolved();
 	}

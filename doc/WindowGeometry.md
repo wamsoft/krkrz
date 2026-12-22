@@ -35,15 +35,15 @@ status: **完了 (方針確定 2026-08-16 / P1〜P5 実装 2026-08-17)**
     「見た目の窓」と一致しない (実測で片側 8px 程度大きい)。
 - inner は全プラットフォームで定義でき、ゲーム画面が直接対応する量である。
 
-**例外: 常にフルスクリーンの環境**。Android / iOS / PS4 / PS5 はウィンドウを
+**例外: 常にフルスクリーンの環境**。Android / iOS / 家庭用機の一部はウィンドウを
 `SDL_WINDOW_FULLSCREEN` + 1920x1080 指定で作るが、SDL が返す実サイズは
-ディスプレイ解像度 (PS5 なら 3840x2160) になる。ここで基準面まで実フレーム
+ディスプレイ解像度 (4K 出力なら 3840x2160) になる。ここで基準面まで実フレーム
 バッファ側に寄せると、1920x1080 で作った UI が実画面の中央に原寸で出てしまう
 (Elements の overlay は基準面より大きければ縮小するが**拡大はしない**ため)。
 そこでこれらの環境では **`GetSurfaceSize` / `GetInnerWidth` / `GetInnerHeight`
 は生成時に要求した論理サイズを返す** (`SDL3WindowForm::mFixedSurfaceWidth/Height`)。
 実サイズへの引き伸ばしは従来どおり `SDL_SetRenderLogicalPresentation` が行う。
-NX はこの分岐に入らず、従来どおり実ウィンドウサイズに追従する。
+携帯できる家庭用機はこの分岐に入らず、従来どおり実ウィンドウサイズに追従する。
 
 GL 経路では、描画デバイスが論理面の座標 (DestRect) を GL の実フレームバッファ
 (`iTVPGLContext::GetSurfaceSize` = `SDL_GetWindowSizeInPixels`) へ縦横同率・中央寄せで
@@ -282,7 +282,7 @@ window.aspectLock = "16:9";   // "" を入れると解除
 
 | 段 | 内容 | 挙動変化 |
 |---|---|---|
-| **P1** ✅ | WINVER の DestRect 算出を `TVPCalcViewportDestRect` (`common/visual/ViewportConfig.h`、ヘッダオンリーで既に共通配置) へ差し替え。`WindowIntf.cpp` の `#ifdef __GENERIC__` を外して viewport の**配置 API** を全バリアント公開 (余白塗りは Generic 限定のまま)。**併せて WINVER の入力座標変換を DestRect オフセット対応にする** (`TransformToPrimaryLayerManager` は DestRect 原点基準の座標を期待している) | 既定を `contain` + `align(0,0)` にしたので**等価変換で挙動不変**。align を中央へ倒すのは P2 |
+| **P1** ✅ | WINVER の DestRect 算出を `TVPCalcViewportDestRect` (`common/visual/ViewportConfig.h`、ヘッダオンリーで既に共通配置) へ差し替え。`WindowIntf.cpp` の `#ifdef __GENERIC__` を外して viewport の**配置 API** を全バリアント公開 (余白塗りはこの段階では Generic 限定)。**併せて WINVER の入力座標変換を DestRect オフセット対応にする** (`TransformToPrimaryLayerManager` は DestRect 原点基準の座標を期待している) | 既定を `contain` + `align(0,0)` にしたので**等価変換で挙動不変**。align を中央へ倒すのは P2 |
 | **P2** ✅ | WINVER `SetZoom` を `SetInnerSize(layer×zoom)` 方式へ (= 旧 WIN / SDL と同じ)。既定 align を中央へ (両バリアントとも `tTVPViewportConfig` の既定そのまま) | `setZoom` を使うタイトルのみ (同梱では KAG3 `YesNoDialog` の 1 箇所、同値再設定なので無害)。`set_logical == false` (フルスクリーン遷移でシステムが倍率を流し込む経路) ではウィンドウに触らない |
 | **P3** ✅ | 基準面の統一: SDL の `innerWidth/Height` を `SDL_GetWindowSize` 直読みへ / WINVER の min/max を inner 基準へ / WINVER の `borderStyle` 変更を inner 維持へ / `SDL3Application::GetDensity()` を実 DPI へ / `tTVPWindow::SetClientSize` を `AdjustWindowRectExForDpi` + `GetDpiForWindow` へ / `frameWidth`・`frameHeight` 追加 / **WINVER の最小ウィンドウサイズ** (下記) | 局所的 (下記 §7 の実測どおり同梱スクリプトへの影響はほぼ無い) |
 | **P5** ✅ | 余白塗り (`viewportBgColor` / 壁紙) を全バリアントへ。`iTVPViewportBackgroundHost` を新設して実行時検出方式にし (下記)、`BasicDrawDevice` (D3D11) に「余白背景色でクリア + 壁紙クアッドを先に描く」実装を追加。`OGLDrawDevice` の既存実装も全バリアントへ開放 | WINVER で余白が塗れるようになった (従来は黒固定)。`iTVPDrawDevice` の vtable は不変 |

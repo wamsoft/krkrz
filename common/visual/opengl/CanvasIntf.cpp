@@ -20,6 +20,13 @@
 #include "VertexBinderIntf.h"
 #include "VertexBufferIntf.h"
 #include "GLTexture.h"
+#include "GLMesh2D.h"
+#include <algorithm>
+#include <cstring>
+#include <vector>
+
+// 描画中の Canvas (入れ子あり)。2D メッシュの描画 (GLMesh2D.cpp) の描画先に使う
+static std::vector<tTJSNI_Canvas*> TVPDrawingGLCanvases;
 
 #include <memory>
 
@@ -201,6 +208,8 @@ tjs_error TJS_INTF_METHOD tTJSNI_Canvas::Construct(tjs_int numparams, tTJSVarian
 }
 //----------------------------------------------------------------------
 void TJS_INTF_METHOD tTJSNI_Canvas::Invalidate() {
+	// 描画中のまま消える (描画中の例外など) ときは描画中の一覧から外す
+	TVPDrawingGLCanvases.erase( std::remove( TVPDrawingGLCanvases.begin(), TVPDrawingGLCanvases.end(), this ), TVPDrawingGLCanvases.end() );
 
 	// release render target
 	if( RenterTaretObject.Type() == tvtObject )
@@ -243,6 +252,8 @@ void TJS_INTF_METHOD tTJSNI_Canvas::Invalidate() {
 		TransitionUniversalShaderObject.AsObjectClosureNoAddRef().Invalidate( 0, NULL, NULL, TransitionUniversalShaderObject.AsObjectNoAddRef() );
 	TransitionUniversalShaderObject.Clear();
 	TransitionUniversalShaderInstance = nullptr;
+
+	TextCache.reset();
 }
 //----------------------------------------------------------------------
 void TJS_INTF_METHOD tTJSNI_Canvas::Destruct() {
@@ -317,6 +328,37 @@ void tTJSNI_Canvas::SetSurfaceSize(int width, int height)
 }
 
 //----------------------------------------------------------------------
+tTJSNI_Canvas* TVPGLGetDrawingCanvas()
+{
+	return TVPDrawingGLCanvases.empty() ? nullptr : TVPDrawingGLCanvases.back();
+}
+//----------------------------------------------------------------------
+bool tTJSNI_Canvas::BuildMesh2DTarget( tTVPGLMesh2DTarget& tg )
+{
+	if( !InDrawing || CanvasWidth <= 0 || CanvasHeight <= 0 ) return false;
+	tg.width = (uint32_t)CanvasWidth;
+	tg.height = (uint32_t)CanvasHeight;
+	if( Matrix32Instance ) memcpy( tg.matrix, Matrix32Instance->GetMatrixArray16(), sizeof(float) * 16 );
+	if( EnableClipRect && ClipRectInstance ) {
+		const tTVPRect r = ClipRectInstance->Get();
+		tg.clip = true;
+		tg.clipLeft = r.left; tg.clipTop = r.top; tg.clipRight = r.right; tg.clipBottom = r.bottom;
+	}
+	GLint stencilBits = 0;
+	glGetIntegerv( GL_STENCIL_BITS, &stencilBits );
+	tg.hasStencil = stencilBits > 0;
+	tg.stencilClipActive = StencilClipEnabled;
+	tg.restore = [this] { RestoreGLStateAfterExternal(); };
+	return true;
+}
+//----------------------------------------------------------------------
+void tTJSNI_Canvas::RestoreGLStateAfterExternal()
+{
+	ApplyBlendMode();
+	RestoreClipState();
+	SetCulling( EnableCulling );
+}
+//----------------------------------------------------------------------
 void tTJSNI_Canvas::BeginDrawing()
 {
 	glGetIntegerv( GL_FRAMEBUFFER_BINDING, &DefaultFrameBufferId );
@@ -365,6 +407,7 @@ void tTJSNI_Canvas::BeginDrawing()
 	SetCulling( EnableCulling );
 	InDrawing = true;
 	StateStack.clear();
+	TVPDrawingGLCanvases.push_back( this );
 }
 //----------------------------------------------------------------------
 void tTJSNI_Canvas::EndDrawing()
@@ -380,6 +423,10 @@ void tTJSNI_Canvas::EndDrawing()
 
 	StateStack.clear();
 	InDrawing = false;
+	{
+		auto it = std::find( TVPDrawingGLCanvases.rbegin(), TVPDrawingGLCanvases.rend(), this );
+		if( it != TVPDrawingGLCanvases.rend() ) TVPDrawingGLCanvases.erase( std::next( it ).base() );
+	}
 	if (RenderTargetInstance) {
 		glBindFramebuffer(GL_FRAMEBUFFER, DefaultFrameBufferId);
 		glViewport( 0, 0, SurfaceWidth, SurfaceHeight );
@@ -1018,7 +1065,38 @@ void tTJSNI_Canvas::Draw9PatchTexture( class tTJSNI_Texture* tex, tjs_int width,
 	glBindTexture( GL_TEXTURE_2D, 0 );
 }
 //----------------------------------------------------------------------
-void tTJSNI_Canvas::DrawText( class tTJSNI_Font* font, tjs_int x, tjs_int y, const ttstr& text, tjs_uint32 color ) { /* TODO: 次期実装 */}
+//----------------------------------------------------------------------
+// 文字は本体のフォント描画で画像にして (CanvasText.cpp)、drawTexture と同じ規約で描く。
+// (x, y) は Layer.drawText と同じく文字の枠の左上で、matrix はその後に掛かる。color は 0xAARRGGBB
+void tTJSNI_Canvas::DrawText( class tTJSNI_Font* font, tjs_int x, tjs_int y, const ttstr& text, tjs_uint32 color ) {
+	if( !font || text.IsEmpty() || ( color >> 24 ) == 0 ) return;
+	const tTVPFont& f = font->GetFont();
+	if( !TextCache ) TextCache.reset( new tTVPCanvasTextCache<tTJSNI_Texture>() );
+	auto* e = TextCache->Find( f, text, color );
+	if( !e ) {
+		tTVPCanvasTextImage img;
+		if( !TVPRenderCanvasText( f, text, color, img ) ) return;
+		std::unique_ptr<tTJSNI_Texture> tex( new tTJSNI_Texture() );
+		tex->LoadFromBitmap( img.Bitmap.get() );
+		e = TextCache->Add( f, text, color, img.Left, img.Top, std::move( tex ) );
+	}
+
+	SetupEachDrawing();
+	tTJSNI_ShaderProgram* shader = DefaultShaderInstance;
+	// 文字の画像の左上へ動かしてから matrix を掛ける
+	tTJSNI_Matrix32 mat;
+	mat.Set( Matrix32Instance );
+	mat.Translate( (tjs_real)( x + e->Left ), (tjs_real)( y + e->Top ) );
+	tTVPPoint ssize;
+	ssize.x = CanvasWidth;
+	ssize.y = CanvasHeight;
+	shader->SetupProgram();
+	SetupTextureDrawing( shader, e->Texture.get(), &mat, ssize );
+	glDrawArrays( GL_TRIANGLE_STRIP, 0, 4 );
+
+	glActiveTexture( GL_TEXTURE0 );
+	glBindTexture( GL_TEXTURE_2D, 0 );
+}
 //----------------------------------------------------------------------
 void tTJSNI_Canvas::DrawMesh( tTJSNI_ShaderProgram* shader, tjs_int primitiveType, tjs_int offset, tjs_int count ) {
 	if( count <= 0 ) return;

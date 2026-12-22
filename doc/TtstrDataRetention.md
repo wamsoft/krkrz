@@ -252,6 +252,24 @@ static inline ttstr TVPMakeIndependentString(const ttstr & s)
 - `searchdata.Name = nname.AsStdString()`、ループ内比較は事前に `tjs_string nn` を
   作って照合、観測用 `TVPGraphicCacheEntryInfo::name` は ttstr のまま（`ttstr(k.Name)`）。
 
+### 追補 (2026-11-10): 画像ロードの worker に残っていた越境
+H1-H3 の型変更の後にも、worker が TJS の文字列やスクリプトに触る経路が残っていた。
+- **先読みの仕上げ** (`tTVPBaseBitmap` の生成と cache への積み込み) を worker で
+  行っていた。`tTVPBaseBitmap` は既定フォントの ttstr を複写するので、メインと
+  RefCount を取り合う → 仕上げは `PrefetchDoneQueue` 経由でメインへ回す (ab58c2e3)。
+- **file:// 以外のメディア** (プラグインの psb:// 等) を worker で開いていた。開く途中で
+  TJS を実行するメディアがある → 先読みは file:// 限定 (ab58c2e3)、`Bitmap.loadAsync`
+  はメインで中身を `tTVPMemoryStream` に読み込んでから worker へ渡し、worker は
+  デコードだけを行う (`tTVPImageLoadCommand::stream_`)。
+- **メタ情報コールバック** (`TVPLoadGraphicAsync_MetaInfoPushCallback`) が、デコーダの
+  渡す static な ttstr (`LoadPNG.cpp` の `PNG_tag_*`) をそのまま複写していた。メインの
+  同期読込みも同じ static を複写するので RefCount を取り合う → `ttstr(name.c_str())` で
+  作り直して独立バッファにする。
+- **終了時**: generic 版は画像読込みスレッドとファイルキャッシュのスレッドを
+  `~tTVPApplication` まで動かしていた → `TVPBeforeSystemUninit` で止める
+  (画像 = 196ee19a、キャッシュ = 同じ並びで追加。Win32 版はファイルキャッシュの
+  スレッドを破棄していなかったので、画像ローダーの破棄の直後で破棄する)。
+
 ### 対象外（実態として安全 — §0 参照）
 - H6/H7 サウンドラベル（`BufferCS` 下で RefCount 直列化済みの旧来設計）
 - H10 イベントキュー（投入・配送ともメインスレッド限定）

@@ -36,6 +36,12 @@ int TVPOpenGLESVersion = 200;
 
 int TVPGetOpenGLESVersion() { return TVPOpenGLESVersion; }
 
+static unsigned int TVPGLShareGroupLast = 1;
+static unsigned int TVPGLShareGroupCurrent = 1;
+unsigned int TVPGLGetShareGroup() { return TVPGLShareGroupCurrent; }
+unsigned int TVPGLNewShareGroup() { return ++TVPGLShareGroupLast; }
+void TVPGLSetShareGroup(unsigned int group) { TVPGLShareGroupCurrent = group; }
+
 void InitGLES()
 {
 	if (!glesInited) {

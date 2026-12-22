@@ -52,8 +52,8 @@ TJS: System.getPadState/getPadAxis/getJoypadType/… + Window.onKeyDown(VK_PAD*)
 
 - **SDL3/LIB**: `SDL_EVENT_GAMEPAD_ADDED/REMOVED` で全パッドを開閉し
   `g_open_gamepads` に接続順で保持 (`sdl3/environ/main.cpp`)。物理 index は
-  この並び。`gamecontrollerdb.txt` 読込は `pad.cpp:InitPadMaiing()` にあるが
-  現状未配線。
+  この並び。`resource/gamecontrollerdb.txt` は、最初のパッドを開く前に
+  `pad.cpp` の `InitPadMapping()` が登録する。
 - **WINVER**: XInput のユーザスロット 0..3 を毎フレームポーリング
   (`win32/environ/XInputPad.cpp`)。未接続スロットの走査は約 1 秒間引く。
   接続中スロットを接続順に詰めたものが物理 index。XInput 仕様上 Xbox 系
@@ -211,15 +211,13 @@ LT/RT は 0.00〜+1.00) を 3 行 × 2 列で描画するので、デッドゾ�
 | `win32/environ/WindowFormUnit.cpp`        | WINVER: フォーカスウィンドウで `PadPoll` 駆動 + キー送出 |
 | `{generic,win32}/base/SystemImpl.cpp`     | TJS バインディング (getJoypadType/Count/hasJoypad/rumblePad/stopRumblePad/getPadAxis + padAxis* 定数) |
 | `common/base/SystemIntf.cpp`              | `TVPFireOnJoypadChange` ← `System.onJoypadChange` |
-| `resource/gamecontrollerdb.txt`           | SDL コントローラマッピング (現状未配線)       |
+| `resource/gamecontrollerdb.txt`           | SDL コントローラマッピング                    |
 
 ## 7. 将来拡張のメモ
 
 - **センサ (accel/gyro)**: SDL3 `SDL_GetGamepadSensorData` で取れるが、
   `iTVPPhysicalPadProvider` / `tTVPPadManager` に新規メソッドが必要。
   `getPadSensor(no, sensorId, axis)` 形が自然 (WINVER/XInput はセンサ非対応)。
-- **gamecontrollerdb 配線**: `pad.cpp:InitPadMaiing()` を `SDL_AppInit` から
-  呼ぶ (現状コメントアウトの `SDL_AddGamepadMappingsFromFile` を生かす形でも可)。
 - **WINVER の機種名**: XInput は機種名 API を持たないため一律 `"XInput Controller"`。
   個体名が必要なら RawInput / Windows.Gaming.Input との併用が要る。
 

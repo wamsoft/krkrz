@@ -166,7 +166,7 @@ static void TVPConvertIntegerPCMTo16bits(tjs_int16 *output, const void *input,
 	if(bytespersample == 1)
 	{
 		// here assumes that the input 8bit PCM has always 8bit valid data
-		const tjs_int8 *p = (tjs_int8 *)input;
+		const tjs_uint8 *p = (const tjs_uint8 *)input; // 8bit PCM は符号無し
 		if(!downmix || channels == 1)
 		{
 			tjs_int total = channels * count;
@@ -338,7 +338,7 @@ static void TVPConvertIntegerPCMToFloat(float *output, const void *input,
 	if(bytespersample == 1)
 	{
 		// here assumes that the input 8bit PCM has always 8bit valid data
-		const tjs_int8 *p = (tjs_int8 *)input;
+		const tjs_uint8 *p = (const tjs_uint8 *)input; // 8bit PCM は符号無し
 		tjs_int total = channels * count;
 		while(total--)
 			*(output++) = (float)( ((tjs_int)*(p++)- 0x80) * (1.0 / 128) );
@@ -358,7 +358,7 @@ static void TVPConvertIntegerPCMToFloat(float *output, const void *input,
 			// generic
 			tjs_uint16 mask =  ~( (1 << (16 - validbits)) - 1);
 
-			while(total--) *(output++) = (float)((*(p++) & mask) * (1.0 / 32768));
+			while(total--) *(output++) = (float)((tjs_int16)(*(p++) & mask) * (1.0 / 32768));
 		}
 	}
 	else if(bytespersample == 3)
@@ -382,7 +382,7 @@ static void TVPConvertIntegerPCMToFloat(float *output, const void *input,
 		const tjs_int32 *p = (const tjs_int32 *)input;
 		tjs_int total = channels * count;
 		while(total--)
-			*(output++) = (float)(((*(p++) & mask) >> 0) * (1.0 / (1<<31)));
+			*(output++) = (float)(((*(p++) & mask) >> 0) * (1.0 / 2147483648.0));
 	}
 }
 //---------------------------------------------------------------------------

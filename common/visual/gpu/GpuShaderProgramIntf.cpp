@@ -3,7 +3,8 @@
 //
 // new ShaderProgram( vs, fs [, vsIsFile=true, fsIsFile=true] )
 //   ソース (ファイルならその中身) のハッシュで事前変換済みのシェーダーを引く
-//   (GpuShaderLibrary)。無ければ -gpushadercollect のフォルダへソースを書き出して例外。
+//   (kzgpu の ShaderProgram / ShaderLibrary)。無ければ -gpushadercollect のフォルダへ
+//   ソースを書き出して例外。
 //
 // uniform / テクスチャ / 頂点属性はプロパティ代入で与える (GL 版と同じ):
 //   shader.u_time = 1.0;  shader.s_tex1 = texture;  shader.a_pos = vertexBinder;
@@ -13,7 +14,7 @@
 
 #include "tjsArray.h"
 #include "GpuCanvasIntf.h"
-#include "GpuShaderLibrary.h"
+#include "GpuShaderProgram.h"
 #include "MsgIntf.h"
 #include "CharacterSet.h"
 #include "StorageIntf.h"
@@ -49,35 +50,21 @@ tjs_error TJS_INTF_METHOD tTJSNI_GpuShaderProgram::Construct( tjs_int numparams,
 	std::string vs = ReadShaderSource( *param[0], isVsFile );
 	std::string fs = ReadShaderSource( *param[1], isFsFile );
 
-	ShaderLibrary& lib = ShaderLibrary::Instance();
-	lib.LoadUserPacks();
-	const uint64_t key = ShaderProgramKey( vs, fs );
-	ProgramBinary bin;
-	if( !lib.Find( key, bin ) ) {
-		std::string where = lib.CollectMissing( key, vs, fs );
-		char keyname[32];
-		snprintf( keyname, sizeof(keyname), "%016llx", (unsigned long long)key );
-		ttstr msg = ttstr( TJS_W("ShaderProgram: no precompiled shader for this source (key=") ) + ttstr( keyname ) + TJS_W(")");
-		if( !where.empty() ) msg += ttstr( TJS_W(", source written to ") ) + ttstr( where.c_str() );
-		else msg += TJS_W(". Run with -gpushadercollect=<folder> and convert it with gpushaderc.py");
+	std::string err;
+	Shader = ShaderProgram::FromSource( Device::Get(), vs, fs, &err );
+	if( !Shader ) {
+		ttstr msg = ttstr( TJS_W("ShaderProgram: ") ) + ttstr( err.c_str() );
+		if( err.find( "no precompiled shader" ) != std::string::npos && err.find( "written to" ) == std::string::npos )
+			msg += TJS_W(" (run with -gpushadercollect=<folder>)");
 		TVPThrowExceptionMessage( msg.c_str() );
 	}
-	std::string err;
-	Prog = Device::Get()->CreateProgram( bin, &err );
-	if( !Prog ) {
-		TVPAddLog( ttstr( TJS_W("ShaderProgram: ") ) + ttstr( err.c_str() ) );
-		TVPThrowExceptionMessage( TVPShaderCompileError );
-	}
-	const ShaderReflection& r = Prog->Reflection();
-	Block[0].assign( r.blockSize[0], 0 );
-	Block[1].assign( r.blockSize[1], 0 );
-	SamplerValues.resize( r.samplerCount[1] );
+	SamplerValues.resize( Shader->Reflection().samplerCount[1] );
 	return TJS_S_OK;
 }
 
 void TJS_INTF_METHOD tTJSNI_GpuShaderProgram::Invalidate()
 {
-	Prog.reset();
+	Shader.reset();
 	SamplerValues.clear();
 	AttributeValues.clear();
 }
@@ -147,7 +134,7 @@ static void WriteElement( uint8_t* dst, const ShaderReflection::Uniform& u, cons
 
 void tTJSNI_GpuShaderProgram::WriteUniform( const ShaderReflection::Uniform& u, const tTJSVariant* param )
 {
-	std::vector<uint8_t>& blk = Block[(int)u.stage];
+	std::vector<uint8_t>& blk = Shader->GetBlock( u.stage );
 	const tjs_uint comps = UniformComponentCount( u.type );
 	const tjs_uint elems = u.arrayCount ? u.arrayCount : 1;
 	std::vector<tTJSVariant> values;
@@ -169,10 +156,10 @@ void tTJSNI_GpuShaderProgram::WriteUniform( const ShaderReflection::Uniform& u, 
 //---------------------------------------------------------------------------
 tjs_error tTJSNI_GpuShaderProgram::SetShaderParam( const ttstr& name, const tTJSVariant* param )
 {
-	if( !Prog || !param ) return TJS_E_MEMBERNOTFOUND;
+	if( !Shader || !param ) return TJS_E_MEMBERNOTFOUND;
 	std::string n;
 	TVPUtf16ToUtf8( n, name.AsStdString() );
-	const ShaderReflection& r = Prog->Reflection();
+	const ShaderReflection& r = Shader->Reflection();
 	bool found = false;
 	for( const auto& u : r.uniforms ) {
 		if( u.name != n ) continue;
@@ -191,44 +178,6 @@ tjs_error tTJSNI_GpuShaderProgram::SetShaderParam( const ttstr& name, const tTJS
 		found = true;
 	}
 	return found ? TJS_S_OK : TJS_E_MEMBERNOTFOUND;
-}
-
-bool tTJSNI_GpuShaderProgram::SetUniformFloats( const char* name, const float* v, tjs_uint count )
-{
-	if( !Prog ) return false;
-	bool found = false;
-	for( const auto& u : Prog->Reflection().uniforms ) {
-		if( u.name != name ) continue;
-		std::vector<uint8_t>& blk = Block[(int)u.stage];
-		tjs_uint cols, rows;
-		if( MatrixShape( u.type, cols, rows ) ) {
-			const tjs_uint stride = u.matrixStride ? u.matrixStride : 16;
-			for( tjs_uint c = 0; c < cols; c++ )
-				for( tjs_uint r = 0; r < rows && c * rows + r < count; r++ )
-					if( u.offset + stride * c + r * 4 + 4 <= blk.size() )
-						memcpy( blk.data() + u.offset + stride * c + r * 4, &v[c * rows + r], 4 );
-		} else {
-			// 配列は要素を詰めて渡す (書き込み先は arrayStride ごと)
-			const tjs_uint comps = UniformComponentCount( u.type );
-			const tjs_uint elems = u.arrayCount ? u.arrayCount : 1;
-			const tjs_uint stride = u.arrayStride ? u.arrayStride : comps * 4;
-			for( tjs_uint e = 0; e < elems && e * comps < count; e++ ) {
-				const tjs_uint n = std::min( comps, count - e * comps );
-				const size_t off = u.offset + (size_t)e * stride;
-				if( off + n * 4 > blk.size() ) break;
-				memcpy( blk.data() + off, v + e * comps, n * 4 );
-			}
-		}
-		found = true;
-	}
-	return found;
-}
-
-bool tTJSNI_GpuShaderProgram::HasUniform( const char* name ) const
-{
-	if( !Prog ) return false;
-	for( const auto& u : Prog->Reflection().uniforms ) if( u.name == name ) return true;
-	return false;
 }
 
 iTVPGpuDrawable* tTJSNI_GpuShaderProgram::GetSamplerValue( tjs_uint slot ) const

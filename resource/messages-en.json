@@ -465,5 +465,12 @@
         "unimplemented: tTVPCharacterData::%1 for FullColored",
         "Bundled component licenses (%1)",
         "Run with -license=<name> to print the full text to standard output.",
-        "license information not found: %1"
+        "license information not found: %1",
+        "Startup failed",
+        "The game could not start.",
+        "Error code: %1",
+        "Please include this error code when you contact us.",
+        "The display, audio or gamepad system could not be initialized.\nClosing background software that hooks the screen (overlays, recording, remote desktop)\nor updating the graphics driver may fix this.",
+        "The game window could not be created.\nClosing background software that hooks the screen (overlays, recording, remote desktop)\nor updating the graphics driver may fix this.",
+        "Screen rendering could not be initialized.\nDisabling software that draws overlays (Steam, Discord, recording tools, etc.)\nor starting with the launch option -renderer=opengl or -renderer=software\nmay work around this."
 ]
